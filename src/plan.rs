@@ -43,6 +43,8 @@ pub fn status(
         return Status::Unsupported;
     }
     match (installed, release) {
+        // La actualiza la Store, aunque en GitHub ya haya una más nueva.
+        (Some(i), _) if i.format == Format::MsStore => Status::InstalledUnknown,
         (_, None) => Status::Checking,
         (Some(i), Some(Ok(r))) => match &i.version {
             Some(v) if version_cmp(v, r.version()).is_lt() => Status::UpdateAvailable,

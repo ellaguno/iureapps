@@ -155,6 +155,10 @@ pub struct LauncherApp {
     /// Qué se copió al portapapeles y cuándo (para confirmarlo en el botón).
     copied: Option<(String, Instant)>,
     self_updating: Option<SelfUpdate>,
+    /// Se abrió la Store para instalar algo: al volver a la ventana se busca otra vez.
+    store_pending: bool,
+    /// La ventana tenía el foco en el fotograma anterior.
+    was_focused: bool,
 }
 
 pub fn run() -> Result<(), String> {
@@ -261,6 +265,8 @@ impl LauncherApp {
             extras: EXTRAS.iter().map(|_| None).collect(),
             copied: None,
             self_updating: None,
+            store_pending: false,
+            was_focused: true,
         };
         let (tx, ctx2) = (app.tx.clone(), app.ctx.clone());
         instance::listen(move || Self::send(&tx, &ctx2, Msg::Wake));
@@ -292,6 +298,20 @@ impl LauncherApp {
             }
             Self::send(&tx, &ctx, Msg::System(Box::new(sys)));
         });
+    }
+
+    /// Lo que se instale desde la Store no avisa: se busca de nuevo cada vez que la ventana
+    /// recupera el foco después de abrirla.
+    fn redetect_after_store(&mut self) {
+        let focused = self.ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if self.store_pending && focused && !self.was_focused {
+            for (i, app) in APPS.iter().enumerate() {
+                if app.store.is_some() && self.rows[i].busy.is_none() {
+                    self.redetect(i);
+                }
+            }
+        }
+        self.was_focused = focused;
     }
 
     fn redetect(&self, i: usize) {
