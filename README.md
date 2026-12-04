@@ -230,6 +230,14 @@ que corren fuera encuentren lo descargado. Al probar el paquete en CI, `build.ym
 queda en el `HKCU` y el `%APPDATA%` reales. Fuera de la Store todo se lanza como siempre.
 Instalado desde la Store, el lanzador no se actualiza solo: lo actualiza la Store.
 
+Las apps que están en la Store llevan `store: Some(MsStore { … })` en `src/catalog.rs`, con su
+Store ID (`9N…`), su `Package/Identity/Name` (la variable `MSIX_IDENTITY_NAME` de su repo) y
+su esquema de versión (`StoreVersion`), para mostrar la versión de GitHub que le corresponde. En Windows, iureapps ofrece instalarlas desde la
+Store (abre su ficha y, al volver a la ventana, las busca con `Get-AppxPackage`), deja el
+instalador de GitHub como alternativa, las abre por su AUMID y no les ofrece actualizaciones,
+porque las actualiza la Store. La ficha del propio lanzador va en `selfupdate::STORE`: a quien lo bajó
+de GitHub en Windows se le sugiere, una sola vez, la versión de la Store.
+
 La versión del paquete es la de `Cargo.toml` con el primer número más 1 y un `.0` al final
 (`0.1.17` → `1.1.17.0`), porque la Store no acepta un primer número 0 y exige el cuarto en 0;
 es el mismo esquema que IureProject. Cada envío necesita una versión mayor que la anterior.

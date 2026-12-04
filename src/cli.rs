@@ -188,6 +188,23 @@ fn install(args: &[String], update: bool) -> Result<(), String> {
         let release = github::latest_release(app.repo, token.as_deref())
             .map_err(|e| format!("{}: {e}", app.name))?;
         let installed = installer::detect(app, &sys, state.installs.get(app.id));
+        if installed
+            .as_ref()
+            .is_some_and(|i| i.format == Format::MsStore)
+        {
+            println!(
+                "{}: instalada desde Microsoft Store, que la actualiza",
+                app.name
+            );
+            continue;
+        }
+        if let Some(store) = app.store_for(&sys).filter(|_| installed.is_none()) {
+            println!(
+                "{}: también en Microsoft Store, que la mantiene al día: {}",
+                app.name,
+                store.web_url()
+            );
+        }
         if update {
             let st = plan::status(app, &sys, Some(&Ok(release.clone())), installed.as_ref());
             if st != plan::Status::UpdateAvailable && st != plan::Status::NotInstalled {

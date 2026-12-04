@@ -2,7 +2,7 @@
 
 use super::theme::{self, pal};
 use super::{Filter, LauncherApp, Selected, ViewMode};
-use crate::catalog::{AppDef, Format, APPS};
+use crate::catalog::{AppDef, Format, MsStore, APPS};
 use crate::plan::{self, Status};
 use crate::system::{Os, SystemInfo};
 use eframe::egui::{
@@ -62,6 +62,8 @@ pub(super) enum Action {
     Open,
     Install,
     Update,
+    /// Abrir su ficha en Microsoft Store.
+    Store,
 }
 
 /// Círculo de color con un glifo dibujado (no depende de que la fuente lo tenga) y un aro
@@ -286,6 +288,78 @@ pub(super) fn two_tone(name: &str, size: f32, accent: Color32) -> LayoutJob {
     job
 }
 
+/// Columnas de la tabla según el ancho. Al angostarse, «Última», «Instalada» y «Estado» (en
+/// ese orden) dejan de ser columnas y se doblan bajo el nombre; el botón se queda siempre.
+/// Celda de estado, instalada o última: (etiqueta al doblarla, texto, color).
+pub(super) type Folded = (&'static str, String, Color32);
+
+pub(super) struct Cols {
+    /// Cuántas de las tres siguen como columnas.
+    shown: usize,
+    /// Ancho mínimo de la columna del nombre.
+    pub app_w: f32,
+    /// Ancho del botón principal y su menú.
+    pub act_w: f32,
+}
+
+impl Cols {
+    fn new(width: f32) -> Self {
+        let shown = match width {
+            w if w >= 1040.0 => 3,
+            w if w >= 870.0 => 2,
+            w if w >= 700.0 => 1,
+            _ => 0,
+        };
+        let act_w = if width < 520.0 { 140.0 } else { 190.0 };
+        // Icono, botón, menú y separaciones; el resto, para el nombre.
+        let app_w = if shown == 0 {
+            (width - 32.0 - act_w - 2.0 * 18.0 - 52.0).clamp(110.0, 230.0)
+        } else {
+            230.0
+        };
+        Cols {
+            shown,
+            app_w,
+            act_w,
+        }
+    }
+
+    fn shown(&self) -> usize {
+        self.shown
+    }
+
+    /// Las celdas (estado, instalada, última) que van como columnas.
+    pub fn columns(&self, ui: &mut Ui, cells: &[Folded; 3]) {
+        for (k, (_, text, color)) in cells.iter().enumerate().take(self.shown) {
+            if k == 0 {
+                ui.label(caps(text, 10.0, *color));
+            } else {
+                ui.label(RichText::new(text).color(*color));
+            }
+        }
+    }
+
+    /// Las que no caben, bajo el nombre (dentro de su celda).
+    pub fn folded(&self, ui: &mut Ui, cells: &[Folded; 3]) {
+        if self.shown == 3 {
+            return;
+        }
+        ui.add_space(3.0);
+        for (k, (label, text, color)) in cells.iter().enumerate().skip(self.shown) {
+            if k == 0 {
+                ui.label(caps(text, 9.5, *color));
+            } else {
+                let text = if label.is_empty() {
+                    text.clone()
+                } else {
+                    format!("{label}: {text}")
+                };
+                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(*color)).truncate());
+            }
+        }
+    }
+}
+
 pub(super) fn status_style(status: &Status) -> (Color32, &'static str) {
     match status {
         Status::NotInstalled => (pal().info, "Disponible para instalar"),
@@ -501,6 +575,53 @@ impl LauncherApp {
             });
     }
 
+    /// En Windows, si el lanzador no viene de la Store, sugiere su versión de la Store (una
+    /// vez: al cerrarlo no vuelve a salir). No compite con el aviso de actualización.
+    fn store_banner(&mut self, ui: &mut Ui) {
+        let Some(store) = &crate::selfupdate::STORE else {
+            return;
+        };
+        let windows = self.sys.as_ref().is_some_and(|s| s.os == Os::Windows);
+        let updating = self.self_update.is_some() && !self.update_dismissed;
+        if !windows
+            || updating
+            || self.state.store_hint_dismissed
+            || crate::selfupdate::from_store()
+        {
+            return;
+        }
+        ui.add_space(14.0);
+        egui::Frame::new()
+            .fill(pal().banner)
+            .stroke(Stroke::new(1.0, pal().line))
+            .inner_margin(egui::Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "Iurefficient Apps también está en Microsoft Store, que lo instala y \
+                             lo mantiene al día.",
+                        )
+                        .color(pal().text),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if flat_button(ui, "×", None, vec2(30.0, 30.0))
+                            .on_hover_text("No volver a mostrar")
+                            .clicked()
+                        {
+                            self.state.store_hint_dismissed = true;
+                            self.state.save();
+                        }
+                        if flat_button(ui, "Abrir la Store", Some(pal().text), vec2(140.0, 30.0))
+                            .clicked()
+                        {
+                            super::open_link(store.url());
+                        }
+                    });
+                });
+            });
+    }
+
     fn filter_bar(&mut self, ui: &mut Ui) {
         ui.add_space(14.0);
         let narrow = ui.available_width() < 820.0;
@@ -533,7 +654,8 @@ impl LauncherApp {
         });
     }
 
-    /// Caja de búsqueda y «Actualizar todo» (si hay actualizaciones).
+    /// Caja de búsqueda, «Instalar todo» (si faltan apps) y «Actualizar todo» (si hay
+    /// actualizaciones). Las de `EXTRAS` (IureTI) y las que se ofrecen en la Store no cuentan.
     fn search_and_update(&mut self, ui: &mut Ui, max_w: f32) {
         let size = vec2(ui.available_width(), 32.0);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
@@ -542,8 +664,24 @@ impl LauncherApp {
                     self.status(i) == Status::UpdateAvailable && self.rows[i].busy.is_none()
                 })
                 .collect();
+            let missing: Vec<usize> = match &self.sys {
+                Some(sys) => (0..APPS.len())
+                    .filter(|&i| {
+                        self.status(i) == Status::NotInstalled
+                            && matches!(self.primary_action(i, sys), Some((_, Action::Install)))
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             let label = format!("Actualizar todo ({})", pending.len());
-            let reserve = if pending.is_empty() { 0.0 } else { 190.0 };
+            let install_label = format!("Instalar todo ({})", missing.len());
+            let mut reserve = 0.0;
+            if !pending.is_empty() {
+                reserve += 190.0;
+            }
+            if !missing.is_empty() {
+                reserve += 170.0;
+            }
             let w = (ui.available_width() - reserve).min(max_w).max(120.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
@@ -555,6 +693,13 @@ impl LauncherApp {
                 && flat_button(ui, &label, Some(pal().warn), vec2(0.0, 30.0)).clicked()
             {
                 for i in pending {
+                    self.start_install(i);
+                }
+            }
+            if !missing.is_empty()
+                && flat_button(ui, &install_label, Some(pal().brand), vec2(0.0, 30.0)).clicked()
+            {
+                for i in missing {
                     self.start_install(i);
                 }
             }
@@ -639,6 +784,8 @@ impl LauncherApp {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Ninguna app coincide con el filtro.").color(pal().muted));
             });
+        } else if self.filter == Filter::All && self.search.trim().is_empty() {
+            self.showcase(ui, n);
         }
     }
 
@@ -833,6 +980,9 @@ impl LauncherApp {
         }
         let has_release = matches!(self.rows[i].release, Some(Ok(_))) && APPS[i].supports(sys);
         let installed = self.rows[i].installed.is_some();
+        if self.store_offer(i, sys).is_some() {
+            return Some(("Instalar", Action::Store));
+        }
         match self.status(i) {
             Status::NotInstalled if has_release => Some(("Instalar", Action::Install)),
             Status::UpdateAvailable if has_release => Some(("Actualizar", Action::Update)),
@@ -848,6 +998,24 @@ impl LauncherApp {
         match action {
             Action::Open => self.launch(i),
             Action::Install | Action::Update => self.start_install(i),
+            Action::Store => self.open_store(i),
+        }
+    }
+
+    /// Ficha de Microsoft Store que se ofrece en lugar del instalador de GitHub: en Windows,
+    /// para una app que la tiene y que todavía no está instalada.
+    pub(super) fn store_offer(&self, i: usize, sys: &SystemInfo) -> Option<&'static MsStore> {
+        let row = &self.rows[i];
+        APPS[i]
+            .store_for(sys)
+            .filter(|_| row.detected && row.installed.is_none())
+    }
+
+    /// Abre la ficha en la Store; al volver a la ventana se busca otra vez si ya está.
+    pub(super) fn open_store(&mut self, i: usize) {
+        if let Some(store) = &APPS[i].store {
+            super::open_link(store.url());
+            self.store_pending = true;
         }
     }
 
@@ -1162,6 +1330,10 @@ impl LauncherApp {
         else {
             return false;
         };
+        // La de la Store no se cambia por un instalador de GitHub.
+        if inst.format == Format::MsStore {
+            return false;
+        }
         let pref = self.state.prefs.get(app.id);
         let v = plan::variant(app, sys, Some(inst), pref);
         let f = plan::format(app, sys, release, v, Some(inst), pref);
@@ -1195,7 +1367,20 @@ impl LauncherApp {
         let differs = self.selection_differs(i, sys);
         let main_w = width - 44.0;
         let size = vec2(main_w, 36.0);
+        let store = self.store_offer(i, sys);
+        let from_store = self.rows[i]
+            .installed
+            .as_ref()
+            .is_some_and(|x| x.format == Format::MsStore);
         match status {
+            _ if store.is_some() => {
+                if flat_button(ui, "Instalar", Some(pal().text), size)
+                    .on_hover_text("Desde Microsoft Store, que la mantiene al día")
+                    .clicked()
+                {
+                    self.open_store(i);
+                }
+            }
             Status::NotInstalled if has_release => {
                 if flat_button(ui, "Instalar", Some(pal().text), size).clicked() {
                     self.start_install(i);
@@ -1232,8 +1417,17 @@ impl LauncherApp {
                 if installed && status != Status::UpToDate && ui.button("Abrir").clicked() {
                     self.launch(i);
                 }
-                if installed && has_release && ui.button("Reinstalar").clicked() {
+                if installed && !from_store && has_release && ui.button("Reinstalar").clicked() {
                     self.start_install(i);
+                }
+                if store.is_some() && has_release && ui.button("Instalador de GitHub").clicked() {
+                    self.start_install(i);
+                }
+                if app.store_for(sys).is_some()
+                    && store.is_none()
+                    && ui.button("Ver en Microsoft Store").clicked()
+                {
+                    self.open_store(i);
                 }
                 let notes = self.rows[i]
                     .release
@@ -1269,21 +1463,44 @@ impl LauncherApp {
             .inner_margin(12)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                let cols = Cols::new(ui.available_width());
                 egui::Grid::new("apps-table")
-                    .num_columns(6)
+                    .num_columns(3 + cols.shown())
                     .spacing([18.0, 10.0])
                     .striped(false)
                     .show(ui, |ui| {
-                        for h in ["", "App", "Estado", "Instalada", "Última", ""] {
+                        let heads = ["Estado", "Instalada", "Última"];
+                        caps_label(ui, "", 10.0, pal().faint);
+                        caps_label(ui, "App", 10.0, pal().faint);
+                        for h in &heads[..cols.shown()] {
                             caps_label(ui, h, 10.0, pal().faint);
                         }
+                        caps_label(ui, "", 10.0, pal().faint);
                         ui.end_row();
                         if self.account_matches() {
                             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                             self.icons
                                 .paint(ui.painter(), r, "iurefficient", pal().info);
+                            let (c, t) = self.account_status();
+                            let who = self
+                                .account
+                                .saved
+                                .as_ref()
+                                .map(|s| s.email.clone())
+                                .unwrap_or_else(|| "—".into());
+                            let dom = self
+                                .account
+                                .saved
+                                .as_ref()
+                                .map(|s| s.domain.clone())
+                                .unwrap_or_else(|| "—".into());
+                            let cells = [
+                                ("", t.to_string(), c),
+                                ("", who, pal().muted),
+                                ("", dom, pal().muted),
+                            ];
                             ui.vertical(|ui| {
-                                ui.set_min_width(230.0);
+                                ui.set_min_width(cols.app_w);
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let logo = self.icons.logo(ui, 14.0).interact(Sense::click());
                                 if logo
@@ -1301,24 +1518,10 @@ impl LauncherApp {
                                     )
                                     .extend(),
                                 );
+                                cols.folded(ui, &cells);
                             });
-                            let (c, t) = self.account_status();
-                            ui.label(caps(t, 10.0, c));
-                            let who = self
-                                .account
-                                .saved
-                                .as_ref()
-                                .map(|s| s.email.clone())
-                                .unwrap_or_else(|| "—".into());
-                            ui.label(RichText::new(who).color(pal().muted));
-                            let dom = self
-                                .account
-                                .saved
-                                .as_ref()
-                                .map(|s| s.domain.clone())
-                                .unwrap_or_else(|| "—".into());
-                            ui.label(RichText::new(dom).color(pal().muted));
-                            ui.horizontal(|ui| self.account_actions(ui, 190.0));
+                            cols.columns(ui, &cells);
+                            ui.horizontal(|ui| self.account_actions(ui, cols.act_w));
                             ui.end_row();
                         }
                         for i in items {
@@ -1326,8 +1529,31 @@ impl LauncherApp {
                             let accent = theme::accent(app.accent);
                             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                             self.icons.paint(ui.painter(), r, app.id, accent);
+                            let st = self.status(i);
+                            let (c, t) = status_style(&st);
+                            let inst = self.rows[i]
+                                .installed
+                                .as_ref()
+                                .map(|x| {
+                                    format!(
+                                        "{} · {}",
+                                        x.version.as_deref().unwrap_or("?"),
+                                        x.format.label()
+                                    )
+                                })
+                                .unwrap_or_else(|| "—".into());
+                            let latest = match &self.rows[i].release {
+                                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
+                                Some(Err(_)) => "—".into(),
+                                None => "…".into(),
+                            };
+                            let cells = [
+                                ("", t.to_string(), c),
+                                ("Instalada", inst, pal().muted),
+                                ("Última", latest, pal().muted),
+                            ];
                             ui.vertical(|ui| {
-                                ui.set_min_width(230.0);
+                                ui.set_min_width(cols.app_w);
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let name = egui::Label::new(two_tone(app.name, 15.0, accent))
                                     .extend()
@@ -1346,32 +1572,13 @@ impl LauncherApp {
                                     )
                                     .extend(),
                                 );
+                                cols.folded(ui, &cells);
                             });
-                            let st = self.status(i);
-                            let (c, t) = status_style(&st);
-                            ui.label(caps(t, 10.0, c));
-                            let inst = self.rows[i]
-                                .installed
-                                .as_ref()
-                                .map(|x| {
-                                    format!(
-                                        "{} · {}",
-                                        x.version.as_deref().unwrap_or("?"),
-                                        x.format.label()
-                                    )
-                                })
-                                .unwrap_or_else(|| "—".into());
-                            ui.label(RichText::new(inst).color(pal().muted));
-                            let latest = match &self.rows[i].release {
-                                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
-                                Some(Err(_)) => "—".into(),
-                                None => "…".into(),
-                            };
-                            ui.label(RichText::new(latest).color(pal().muted));
-                            ui.horizontal(|ui| self.tile_actions(ui, i, sys, 190.0));
+                            cols.columns(ui, &cells);
+                            ui.horizontal(|ui| self.tile_actions(ui, i, sys, cols.act_w));
                             ui.end_row();
                         }
-                        self.extra_rows(ui, sys);
+                        self.extra_rows(ui, sys, &cols);
                     });
             });
     }
@@ -1574,6 +1781,7 @@ impl LauncherApp {
 impl eframe::App for LauncherApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_messages();
+        self.redetect_after_store();
         self.sync_theme();
         let ctx = ui.ctx().clone();
         // Para que «Consultado hace…» avance sin interacción.
@@ -1622,6 +1830,7 @@ impl eframe::App for LauncherApp {
                         // Hueco para la barra de desplazamiento.
                         ui.set_max_width(ui.available_width() - 14.0);
                         self.update_banner(ui);
+                        self.store_banner(ui);
                         match self.sys.clone() {
                             None => {
                                 self.filter_bar(ui);

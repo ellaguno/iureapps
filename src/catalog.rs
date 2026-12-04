@@ -44,6 +44,42 @@ pub struct AppDef {
     /// Clave pública minisign del actualizador de Tauri (base64, como en tauri.conf.json).
     pub pubkey: Option<&'static str>,
     pub note: &'static str,
+    /// Su ficha en Microsoft Store: en Windows se instala desde ahí (y la Store la actualiza).
+    pub store: Option<MsStore>,
+}
+
+/// Una app publicada en Microsoft Store (Partner Center › Identidad del producto).
+pub struct MsStore {
+    /// Store ID (`9N…`), para abrir la ficha.
+    pub product_id: &'static str,
+    /// `Package/Identity/Name` del MSIX, para encontrarla instalada.
+    pub identity: &'static str,
+    /// Cómo se numera el paquete, para mostrar la versión de GitHub que le corresponde.
+    pub version: StoreVersion,
+}
+
+/// Esquemas de versión de los MSIX de la suite (la Store no acepta un primer número 0 y exige
+/// el cuarto en 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreVersion {
+    /// Primer número más 1: `0.8.2` → `1.8.2.0`.
+    PlusOne,
+    /// El de `cargo xtask` (IureDesk, IureProject): además, la etapa va en el tercer número,
+    /// `parche × 1000 + etapa` (alfa 0+n, beta 300+n, rc 600+n, final 999):
+    /// `0.1.0-beta.12` → `1.1.312.0`, `0.2.0` → `1.2.999.0`.
+    Suite,
+}
+
+impl MsStore {
+    /// Ficha en la app de Microsoft Store.
+    pub fn url(&self) -> String {
+        format!("ms-windows-store://pdp/?productid={}", self.product_id)
+    }
+
+    /// Ficha en el navegador (para enlazarla o si no hay app de la Store).
+    pub fn web_url(&self) -> String {
+        format!("https://apps.microsoft.com/detail/{}", self.product_id)
+    }
 }
 
 pub(crate) const KEY_8F1B: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhGMUI0OEUxNjg1NjE1MjUKUldRbEZWWm80VWdiajlpRzB5WFRKY0RFZ01VVGN0TVMrV01LQjZWTUNTa3JsV0VoMFRWQTlmbmUK";
@@ -70,6 +106,11 @@ pub static APPS: &[AppDef] = &[
         linux_bins: &["iureditor"],
         pubkey: Some(KEY_8F1B),
         note: "",
+        store: Some(MsStore {
+            product_id: "9PGZLZSHS5XK",
+            identity: "LaloAbueliux.IureEditor",
+            version: StoreVersion::PlusOne,
+        }),
     },
     AppDef {
         id: "iuretranscribe",
@@ -87,6 +128,11 @@ pub static APPS: &[AppDef] = &[
         linux_bins: &["iuretranscribe", "IureTranscribe", "iure-transcribe"],
         pubkey: Some(KEY_8F1B),
         note: "",
+        store: Some(MsStore {
+            product_id: "9PBCZ8SZ1M4N",
+            identity: "LaloAbueliux.IureTranscribe",
+            version: StoreVersion::PlusOne,
+        }),
     },
     AppDef {
         id: "iureocr",
@@ -104,6 +150,11 @@ pub static APPS: &[AppDef] = &[
         linux_bins: &["iureocr", "IureOCR", "iure-ocr"],
         pubkey: Some(KEY_E017),
         note: "",
+        store: Some(MsStore {
+            product_id: "9NZL739QJHSF",
+            identity: "LaloAbueliux.IureOCR",
+            version: StoreVersion::PlusOne,
+        }),
     },
     AppDef {
         id: "iuredav",
@@ -120,6 +171,7 @@ pub static APPS: &[AppDef] = &[
         linux_bins: &["iuredav-app", "IureDav", "iuredav", "iure-dav"],
         pubkey: Some(KEY_8F1B),
         note: "En Windows instala para todo el equipo: pedirá permiso de administrador.",
+        store: None,
     },
     AppDef {
         id: "iurevoz",
@@ -137,6 +189,11 @@ pub static APPS: &[AppDef] = &[
         linux_bins: &["iurevoz"],
         pubkey: None,
         note: "Versión alfa. En Linux, pensado para GNOME en Wayland; en Windows se instala para el usuario; en macOS pide permiso de micrófono y de Accesibilidad (para escribir lo dictado).",
+        store: Some(MsStore {
+            product_id: "9NK5ZQB4V74V",
+            identity: "LaloAbueliux.IureVoz",
+            version: StoreVersion::PlusOne,
+        }),
     },
     AppDef {
         id: "iuredesk",
@@ -157,6 +214,11 @@ pub static APPS: &[AppDef] = &[
         linux_bins: &["iuredesk"],
         pubkey: Some(KEY_3B1C),
         note: "Versión alfa. Windows: instalador .exe (por usuario) o .msi (para todo el equipo).",
+        store: Some(MsStore {
+            product_id: "9NH18RPKM251",
+            identity: "LaloAbueliux.IureDesk",
+            version: StoreVersion::Suite,
+        }),
     },
     AppDef {
         id: "iureproject",
@@ -175,6 +237,11 @@ pub static APPS: &[AppDef] = &[
         pubkey: None,
         note:
             "Versión alfa. Linux x64 (.deb, .rpm o .tar.gz), Windows (.msi) y macOS (.dmg universal).",
+        store: Some(MsStore {
+            product_id: "9PD8BXKJMGHQ",
+            identity: "LaloAbueliux.IureProject",
+            version: StoreVersion::Suite,
+        }),
     },
 ];
 
@@ -354,6 +421,8 @@ pub enum Format {
     MacApp,
     /// Binarios sueltos en `.tar.gz` (Linux), sin instalador.
     TarGz,
+    /// Paquete MSIX instalado desde Microsoft Store (lo actualiza la Store).
+    MsStore,
 }
 
 impl Format {
@@ -366,6 +435,7 @@ impl Format {
             Format::Msi => "Instalador .msi",
             Format::MacApp => ".app",
             Format::TarGz => "Binario .tar.gz",
+            Format::MsStore => "Microsoft Store",
         }
     }
     fn ext(self) -> &'static str {
@@ -377,6 +447,8 @@ impl Format {
             Format::Msi => ".msi",
             Format::MacApp => ".app.tar.gz",
             Format::TarGz => ".tar.gz",
+            // No viene en las releases: la instala la Store.
+            Format::MsStore => ".msix",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -414,6 +486,11 @@ impl ExtraDef {
 impl AppDef {
     pub fn supports(&self, sys: &SystemInfo) -> bool {
         self.oses.contains(&sys.os)
+    }
+
+    /// Su ficha de Microsoft Store, si la tiene y el equipo es Windows.
+    pub fn store_for(&self, sys: &SystemInfo) -> Option<&MsStore> {
+        self.store.as_ref().filter(|_| sys.os == Os::Windows)
     }
 
     /// Variantes que tienen sentido en este sistema operativo.

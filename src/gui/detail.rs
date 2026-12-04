@@ -212,7 +212,7 @@ impl LauncherApp {
         if self.rows[i].busy.is_none() {
             self.tile_options(ui, i, sys);
         }
-        if self.status(i) == Status::Unsupported {
+        if self.status(i) == Status::Unsupported && self.store_offer(i, sys).is_none() {
             ui.label(
                 RichText::new(format!(
                     "{} todavía no tiene versión para {}.",
@@ -271,11 +271,26 @@ impl LauncherApp {
                 Some((label, action)) => {
                     let kind = match action {
                         Action::Open => Kind::Open,
-                        Action::Install => Kind::Install,
+                        Action::Install | Action::Store => Kind::Install,
                         Action::Update => Kind::Update,
                     };
-                    if button(ui, label, kind).clicked() {
+                    let b = button(ui, label, kind);
+                    let b = if matches!(action, Action::Store) {
+                        b.on_hover_text("Desde Microsoft Store, que la mantiene al día")
+                    } else {
+                        b
+                    };
+                    if b.clicked() {
                         self.run_action(i, action);
+                    }
+                    if matches!(action, Action::Store)
+                        && matches!(self.rows[i].release, Some(Ok(_)))
+                        && app.supports(sys)
+                        && button(ui, "Instalador de GitHub", Kind::Plain)
+                            .on_hover_text("Descargar e instalar el .exe de la última versión")
+                            .clicked()
+                    {
+                        self.start_install(i);
                     }
                     // Con una actualización o un cambio pendiente, abrir sigue a mano.
                     if installed
@@ -308,6 +323,10 @@ impl LauncherApp {
             link(ui, "Versiones ↗", &app.release_url());
             ui.add_space(6.0);
             link(ui, "GitHub ↗", &format!("https://github.com/{}", app.repo));
+            if let Some(store) = app.store_for(sys) {
+                ui.add_space(6.0);
+                link(ui, "Microsoft Store ↗", &store.web_url());
+            }
         });
         if let Some(e) = &self.rows[i].error {
             ui.add_space(6.0);
@@ -348,7 +367,9 @@ impl LauncherApp {
             if let Some(r) = release.filter(|_| app.supports(sys)) {
                 let pref = self.state.prefs.get(app.id);
                 let v = plan::variant(app, sys, row.installed.as_ref(), pref);
-                if let Some(f) = plan::format(app, sys, r, v, row.installed.as_ref(), pref) {
+                if self.store_offer(i, sys).is_some() {
+                    fact(ui, "Instalador", "Microsoft Store", pal().text);
+                } else if let Some(f) = plan::format(app, sys, r, v, row.installed.as_ref(), pref) {
                     let size = app
                         .select_asset(r, sys, v, f)
                         .map(|(a, _)| a.size)

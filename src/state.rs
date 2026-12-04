@@ -44,6 +44,9 @@ pub struct State {
     pub table_view: bool,
     #[serde(default)]
     pub theme: ThemePref,
+    /// Ya cerró el aviso de que el lanzador también está en Microsoft Store.
+    #[serde(default)]
+    pub store_hint_dismissed: bool,
 }
 
 fn path() -> PathBuf {

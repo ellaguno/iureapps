@@ -3,10 +3,11 @@
 
 use super::detail::{button, fact, link, section, Kind};
 use super::theme::{self, pal};
-use super::view::{caps, caps_label, nice_date, two_tone, Badge, Cell, CELL_W, FOLDER};
+use super::view::{caps_label, nice_date, two_tone, Badge, Cell, Cols, CELL_W, FOLDER};
 use super::{Filter, LauncherApp, Selected};
 use crate::catalog::{ExtraDef, WayAction, EXTRAS, MOBILE_ANDROID, MOBILE_IOS};
 use crate::github::Release;
+use crate::iureti::Local;
 use crate::system::SystemInfo;
 use eframe::egui::{self, vec2, Color32, CornerRadius, Painter, Rect, RichText, Stroke, Ui};
 use std::time::{Duration, Instant};
@@ -49,9 +50,21 @@ impl LauncherApp {
         self.extras[k].as_ref().and_then(|r| r.as_ref().ok())
     }
 
+    /// La sonda iureTI de este equipo, si `k` es iureTI y está aquí.
+    fn local(&self, k: usize) -> Option<&Local> {
+        (EXTRAS[k].id == "iureti").then_some(self.iureti.as_ref())?
+    }
+
     /// Estado de una app de la carpeta: (color, texto).
     fn extra_status(&self, k: usize) -> (Color32, String) {
         let e = &EXTRAS[k];
+        if let Some(l) = self.local(k) {
+            return match (l.installed, l.running) {
+                (true, true) => (pal().ok, "Instalada · en marcha".into()),
+                (true, false) => (pal().warn, "Instalada · detenida".into()),
+                _ => (pal().ok, "En marcha en este equipo".into()),
+            };
+        }
         match &self.self_update {
             Some(r) if is_self(e) => (pal().warn, format!("Actualización {}", r.version())),
             _ if is_self(e) => (pal().ok, format!("{} · en uso", e.kind)),
@@ -140,9 +153,11 @@ impl LauncherApp {
         let badge = match &self.self_update {
             Some(_) if is_self(e) => Some(Badge::Update),
             None if is_self(e) => Some(Badge::Ok),
-            _ => None,
+            _ => self
+                .local(k)
+                .map(|l| if l.running { Badge::Ok } else { Badge::Warn }),
         };
-        let line = if is_self(e) && self.self_update.is_some() {
+        let line = if (is_self(e) && self.self_update.is_some()) || self.local(k).is_some() {
             (text.clone(), color)
         } else {
             (e.tagline.to_string(), pal().muted)
@@ -167,9 +182,23 @@ impl LauncherApp {
             if ui.button("Ver detalles").clicked() {
                 self.selected = Some(Selected::Extra(k));
             }
+            self.local_menu(ui, k);
             ui.separator();
             self.ways_menu(ui, k, sys);
         });
+    }
+
+    /// «Abrir la interfaz web» de la sonda de este equipo, en un menú.
+    fn local_menu(&mut self, ui: &mut Ui, k: usize) {
+        if let Some(url) = self.local(k).filter(|l| l.running).map(|l| l.url.clone()) {
+            if ui
+                .button("Abrir la interfaz web")
+                .on_hover_text(&url)
+                .clicked()
+            {
+                super::open_link(url);
+            }
+        }
     }
 
     /// Las formas de instalar la app `k`, como botones de menú.
@@ -256,7 +285,9 @@ impl LauncherApp {
                         WayAction::Command(_) => "Copiar",
                         WayAction::Url(_) => "Abrir",
                     };
-                    let recommended = e.primary_way(sys).is_some_and(|p| std::ptr::eq(p, way));
+                    // Ya instalada en este equipo, ninguna se recomienda.
+                    let recommended = self.local(k).is_none()
+                        && e.primary_way(sys).is_some_and(|p| std::ptr::eq(p, way));
                     let kind = if recommended {
                         Kind::Install
                     } else {
@@ -297,6 +328,9 @@ impl LauncherApp {
             fact(ui, "Estado", &text, color);
             if is_self(e) {
                 fact(ui, "En uso", env!("CARGO_PKG_VERSION"), pal().text);
+            }
+            if let Some(l) = self.local(k) {
+                fact(ui, "Interfaz web", &l.url, pal().text);
             }
             let latest = match &self.extras[k] {
                 Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
@@ -354,7 +388,18 @@ impl LauncherApp {
                     }
                 }
             }
+            let local = self.local(k).cloned();
+            if let Some(l) = local.as_ref().filter(|l| l.running) {
+                if button(ui, "Abrir iureTI", Kind::Install)
+                    .on_hover_text(format!("Interfaz web de la sonda: {}", l.url))
+                    .clicked()
+                {
+                    super::open_link(&l.url);
+                }
+            }
             match e.primary_way(sys) {
+                // Ya está en este equipo: no hace falta ofrecer instalarla.
+                Some(_) if local.is_some() => {}
                 Some(p) => {
                     let w = e.ways.iter().position(|x| std::ptr::eq(x, p)).unwrap_or(0);
                     let label = if self.just_copied(k, w) {
@@ -394,6 +439,18 @@ impl LauncherApp {
             ui.add_space(6.0);
             link(ui, "GitHub ↗", &format!("https://github.com/{}", e.repo));
         });
+        if let Some(l) = self.local(k).filter(|l| !l.running) {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "La sonda está instalada pero su interfaz ({}) no responde. Arráncala con: \
+                     sudo systemctl start iureti-discovery",
+                    l.url
+                ))
+                .size(13.0)
+                .color(pal().warn),
+            );
+        }
         if let (true, Some(super::SelfUpdate::Failed(err))) = (is_self(e), &self.self_updating) {
             ui.add_space(6.0);
             ui.label(
@@ -405,7 +462,7 @@ impl LauncherApp {
     }
 
     /// Filas de las apps de la carpeta en la vista de tabla.
-    pub(super) fn extra_rows(&mut self, ui: &mut Ui, sys: &SystemInfo) {
+    pub(super) fn extra_rows(&mut self, ui: &mut Ui, sys: &SystemInfo, cols: &Cols) {
         if !self.folder_matches() {
             return;
         }
@@ -417,8 +474,26 @@ impl LauncherApp {
             let accent = theme::accent(e.accent);
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
             self.icons.paint(ui.painter(), r, e.id, accent);
+            let (c, t) = self.extra_status(k);
+            let inst = if is_self(e) {
+                env!("CARGO_PKG_VERSION").to_string()
+            } else if self.local(k).is_some() {
+                "En este equipo".into()
+            } else {
+                "—".into()
+            };
+            let latest = match &self.extras[k] {
+                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
+                Some(Err(_)) => "—".into(),
+                None => "…".into(),
+            };
+            let cells = [
+                ("", t, c),
+                ("Instalada", inst, pal().muted),
+                ("Última", latest, pal().muted),
+            ];
             ui.vertical(|ui| {
-                ui.set_min_width(230.0);
+                ui.set_min_width(cols.app_w);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let name = egui::Label::new(two_tone(e.name, 15.0, accent))
                     .extend()
@@ -439,29 +514,19 @@ impl LauncherApp {
                     )
                     .extend(),
                 );
+                cols.folded(ui, &cells);
             });
-            let (c, t) = self.extra_status(k);
-            ui.label(caps(&t, 10.0, c));
-            let inst = if is_self(e) {
-                env!("CARGO_PKG_VERSION").to_string()
-            } else {
-                "—".into()
-            };
-            ui.label(RichText::new(inst).color(pal().muted));
-            let latest = match &self.extras[k] {
-                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
-                Some(Err(_)) => "—".into(),
-                None => "…".into(),
-            };
-            ui.label(RichText::new(latest).color(pal().muted));
+            cols.columns(ui, &cells);
             ui.horizontal(|ui| {
-                if super::view::flat_button(ui, "Detalles", Some(pal().text), vec2(146.0, 36.0))
+                let w = cols.act_w - 44.0;
+                if super::view::flat_button(ui, "Detalles", Some(pal().text), vec2(w, 36.0))
                     .clicked()
                 {
                     self.selected = Some(Selected::Extra(k));
                 }
                 egui::containers::menu::MenuButton::new("···").ui(ui, |ui| {
                     ui.set_min_width(260.0);
+                    self.local_menu(ui, k);
                     self.ways_menu(ui, k, sys);
                 });
             });

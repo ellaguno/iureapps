@@ -1,6 +1,6 @@
 //! Detectar, instalar, abrir y desinstalar apps en Linux, Windows y macOS.
 
-use crate::catalog::{AppDef, Format, Packaging, Variant};
+use crate::catalog::{AppDef, Format, MsStore, Packaging, StoreVersion, Variant};
 use crate::github::{self, Release};
 use crate::state::Managed;
 use crate::system::{Os, SystemInfo};
@@ -13,6 +13,8 @@ pub enum Launch {
     Exec(PathBuf),
     AppImage(PathBuf),
     MacApp(PathBuf),
+    /// App de Microsoft Store por su AUMID (`<PackageFamilyName>!<Id>`).
+    Store(String),
 }
 
 #[derive(Clone, Debug)]
@@ -21,7 +23,8 @@ pub struct Installed {
     pub format: Format,
     pub variant: Option<Variant>,
     pub launch: Launch,
-    /// Nombre del paquete (.deb/.rpm) o comando de desinstalación (Windows).
+    /// Nombre del paquete (.deb/.rpm), comando de desinstalación (Windows) o
+    /// `PackageFullName` (Microsoft Store).
     pub uninstall: Option<String>,
 }
 
@@ -103,6 +106,9 @@ fn cuda_hint(app: &AppDef) -> Option<Variant> {
 }
 
 fn detect_windows(app: &AppDef) -> Option<Installed> {
+    if let Some(found) = app.store.as_ref().and_then(detect_store) {
+        return Some(found);
+    }
     if let Some(found) = detect_suite_msi(app) {
         return Some(found);
     }
@@ -167,6 +173,70 @@ fn detect_suite_msi(app: &AppDef) -> Option<Installed> {
         launch: Launch::Exec(exe),
         uninstall: Some(code),
     })
+}
+
+/// Instalada desde Microsoft Store: el MSIX no deja entrada en `Uninstall`, se pregunta a
+/// PowerShell por el paquete del usuario con esa identidad.
+fn detect_store(store: &MsStore) -> Option<Installed> {
+    // Sin comillas dobles, que se pierden al pasar el argumento a powershell.exe.
+    let script = format!(
+        "$p = Get-AppxPackage -Name '{}' | Select-Object -First 1; if ($p) {{ \
+         $a = (Get-AppxPackageManifest $p).Package.Applications.Application | Select-Object -First 1; \
+         ([string]$p.Version, ($p.PackageFamilyName + '!' + $a.Id), $p.PackageFullName) -join [char]9 }}",
+        store.identity.replace('\'', "''")
+    );
+    let out = output(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+    )?;
+    let (version, aumid, full) = parse_store_line(&out)?;
+    Some(Installed {
+        version: Some(github_version(&version, store.version)),
+        format: Format::MsStore,
+        variant: None,
+        launch: Launch::Store(aumid),
+        uninstall: Some(full),
+    })
+}
+
+/// `<versión>\t<AUMID>\t<PackageFullName>`. Las versiones MSIX llevan cuatro números
+/// (`0.8.2.0`): el cuarto, si es 0, se quita para compararla con la de GitHub.
+fn parse_store_line(line: &str) -> Option<(String, String, String)> {
+    let mut parts = line.lines().next()?.trim().split('\t');
+    let (version, aumid, full) = (parts.next()?, parts.next()?, parts.next()?);
+    let (family, id) = aumid.split_once('!')?;
+    if version.is_empty() || family.is_empty() || id.is_empty() || full.is_empty() {
+        return None;
+    }
+    let version = match version.rsplit_once('.') {
+        Some((head, "0")) if version.matches('.').count() == 3 => head,
+        _ => version,
+    };
+    Some((version.to_string(), aumid.to_string(), full.to_string()))
+}
+
+/// La versión de GitHub de un paquete de la Store (deshace [`StoreVersion`]); si no tiene la
+/// forma esperada, la del paquete tal cual.
+fn github_version(version: &str, scheme: StoreVersion) -> String {
+    let nums: Option<Vec<u64>> = version.split('.').map(|n| n.parse().ok()).collect();
+    match (scheme, nums.as_deref()) {
+        (StoreVersion::PlusOne, Some([major, rest @ ..])) if *major > 0 => {
+            let rest: Vec<String> = rest.iter().map(u64::to_string).collect();
+            [vec![(major - 1).to_string()], rest].concat().join(".")
+        }
+        (StoreVersion::Suite, Some([major, minor, build])) if *major > 0 => {
+            let (patch, stage) = (build / 1000, build % 1000);
+            let core = format!("{}.{minor}.{patch}", major - 1);
+            match stage {
+                999 => core,
+                0..300 => format!("{core}-alpha.{stage}"),
+                300..600 => format!("{core}-beta.{}", stage - 300),
+                600..900 => format!("{core}-rc.{}", stage - 600),
+                _ => version.to_string(),
+            }
+        }
+        _ => version.to_string(),
+    }
 }
 
 /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}` (lo que acepta `msiexec /x`; viene del registro).
@@ -245,6 +315,12 @@ pub fn launch(installed: &Installed, sys: &SystemInfo) -> Result<(), String> {
     }
     let mut cmd = match &installed.launch {
         Launch::Exec(p) => command(&p.to_string_lossy()),
+        // La activa el shell, con su propia identidad de paquete.
+        Launch::Store(aumid) => {
+            let mut c = command("explorer.exe");
+            c.arg(format!(r"shell:AppsFolder\{aumid}"));
+            c
+        }
         Launch::AppImage(p) => {
             let mut c = command(&p.to_string_lossy());
             if !sys.fuse {
@@ -280,6 +356,9 @@ pub fn install(
     log: &dyn Fn(String),
     progress: &dyn Fn(f32),
 ) -> Result<Managed, String> {
+    if format == Format::MsStore {
+        return Err(format!("{} se instala desde Microsoft Store", app.name));
+    }
     let (asset, sig) = app
         .select_asset(release, sys, variant, format)
         .ok_or_else(|| {
@@ -341,6 +420,7 @@ pub fn install(
         Format::Msi => install_msi(&file).map(|_| None),
         Format::MacApp => install_mac(app, &file).map(Some),
         Format::TarGz => install_tarball(app, &file).map(Some),
+        Format::MsStore => unreachable!("descartado al principio"),
     };
     let _ = std::fs::remove_file(&file);
     let path = result?;
@@ -381,12 +461,22 @@ fn install_appimage(
     let dir = util::data_dir().join("apps");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(format!("{}.AppImage", app.name));
-    std::fs::copy(file, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
+    // Copiar encima de un AppImage que está corriendo falla con «Text file busy» (ETXTBSY):
+    // se escribe al lado y se renombra, así el proceso abierto conserva el archivo viejo.
+    let tmp = dir.join(format!(".{}.AppImage.new", app.name));
+    let staged = (|| {
+        std::fs::copy(file, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("{}: {e}", dest.display()))
+    })();
+    if let Err(e) = staged {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     let exec = if sys.fuse {
         format!("\"{}\" %F", dest.display())
@@ -856,6 +946,21 @@ pub fn uninstall(app: &AppDef, installed: &Installed) -> Result<(), String> {
                 .ok_or("no se encontró el código del producto")?;
             ps_run_wait("msiexec.exe", &format!("/x {code} /passive /norestart"))
         }
+        (Format::MsStore, _) => {
+            let full = installed
+                .uninstall
+                .as_deref()
+                .ok_or("no se encontró el paquete")?
+                .replace('\'', "''");
+            crate::breakaway::run(
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    &format!("Remove-AppxPackage -Package '{full}'"),
+                ],
+            )
+        }
         _ => Err("no se sabe desinstalar este formato".into()),
     }
 }
@@ -864,6 +969,32 @@ pub fn uninstall(app: &AppDef, installed: &Installed) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::github::Asset;
+
+    #[test]
+    fn reads_store_packages() {
+        let line = "0.8.2.0\tIurefficient.IureOCR_abc123!App\tIurefficient.IureOCR_0.8.2.0_x64__abc123\r\n";
+        let (v, aumid, full) = parse_store_line(line).unwrap();
+        assert_eq!(v, "0.8.2");
+        assert_eq!(aumid, "Iurefficient.IureOCR_abc123!App");
+        assert_eq!(full, "Iurefficient.IureOCR_0.8.2.0_x64__abc123");
+        assert_eq!(
+            parse_store_line("0.8.2.3\ta_b!App\tf").unwrap().0,
+            "0.8.2.3"
+        );
+        assert!(parse_store_line("").is_none());
+        assert!(parse_store_line("0.8.2.0\tsin-id\tf").is_none());
+        let plus = |v| github_version(v, StoreVersion::PlusOne);
+        assert_eq!(plus("1.1.17"), "0.1.17");
+        assert_eq!(plus("2.19.2"), "1.19.2");
+        assert_eq!(plus("0.3"), "0.3");
+        let suite = |v| github_version(v, StoreVersion::Suite);
+        assert_eq!(suite("1.1.312"), "0.1.0-beta.12");
+        assert_eq!(suite("1.2.999"), "0.2.0");
+        assert_eq!(suite("1.1.1999"), "0.1.1");
+        assert_eq!(suite("1.1.601"), "0.1.0-rc.1");
+        assert_eq!(suite("2.0.1"), "1.0.0-alpha.1");
+        assert_eq!(suite("1.2.950"), "1.2.950");
+    }
 
     #[test]
     fn product_codes_are_checked() {

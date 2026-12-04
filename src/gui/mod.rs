@@ -3,6 +3,7 @@
 mod detail;
 mod extras;
 mod markdown;
+mod showcase;
 mod system_theme;
 mod theme;
 mod view;
@@ -42,6 +43,8 @@ enum Msg {
     Wake,
     SelfProgress(f32),
     SelfDone(Result<selfupdate::Relaunch, String>),
+    /// La sonda iureTI de este equipo, si hay.
+    Iureti(Option<crate::iureti::Local>),
 }
 
 /// Actualización del propio lanzador.
@@ -155,6 +158,14 @@ pub struct LauncherApp {
     /// Qué se copió al portapapeles y cuándo (para confirmarlo en el botón).
     copied: Option<(String, Instant)>,
     self_updating: Option<SelfUpdate>,
+    /// Se abrió la Store para instalar algo: al volver a la ventana se busca otra vez.
+    store_pending: bool,
+    /// La ventana tenía el foco en el fotograma anterior.
+    was_focused: bool,
+    /// La sonda iureTI de este equipo (para ligar su interfaz web desde su ficha).
+    iureti: Option<crate::iureti::Local>,
+    /// Captura que muestra el carrusel bajo el mosaico y desde cuándo.
+    carousel: (usize, Instant),
 }
 
 pub fn run() -> Result<(), String> {
@@ -261,6 +272,10 @@ impl LauncherApp {
             extras: EXTRAS.iter().map(|_| None).collect(),
             copied: None,
             self_updating: None,
+            store_pending: false,
+            was_focused: true,
+            iureti: None,
+            carousel: (0, Instant::now()),
         };
         let (tx, ctx2) = (app.tx.clone(), app.ctx.clone());
         instance::listen(move || Self::send(&tx, &ctx2, Msg::Wake));
@@ -294,6 +309,20 @@ impl LauncherApp {
         });
     }
 
+    /// Lo que se instale desde la Store no avisa: se busca de nuevo cada vez que la ventana
+    /// recupera el foco después de abrirla.
+    fn redetect_after_store(&mut self) {
+        let focused = self.ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if self.store_pending && focused && !self.was_focused {
+            for (i, app) in APPS.iter().enumerate() {
+                if app.store.is_some() && self.rows[i].busy.is_none() {
+                    self.redetect(i);
+                }
+            }
+        }
+        self.was_focused = focused;
+    }
+
     fn redetect(&self, i: usize) {
         let Some(sys) = self.sys.clone() else { return };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -314,6 +343,8 @@ impl LauncherApp {
                 Self::send(&tx, &ctx, Msg::Release(i, r));
             });
         }
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || Self::send(&tx, &ctx, Msg::Iureti(crate::iureti::detect())));
         // Las de la carpeta, entre ellas el propio lanzador (aviso de versión nueva).
         for (k, extra) in EXTRAS.iter().enumerate() {
             self.extras[k] = None;
@@ -399,6 +430,7 @@ impl LauncherApp {
                 }
                 Msg::SelfProgress(p) => self.self_updating = Some(SelfUpdate::Running(p)),
                 Msg::SelfDone(r) => self.self_update_done(r),
+                Msg::Iureti(local) => self.iureti = local,
                 Msg::Shots(id, r) => {
                     let shots = match r {
                         Ok(images) => Shots::Ready(

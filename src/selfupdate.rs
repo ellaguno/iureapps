@@ -5,6 +5,7 @@
 //! iureditor, IureTranscribe e IureDav (ver `.github/workflows`).
 
 use crate::catalog::KEY_8F1B;
+use crate::catalog::{MsStore, StoreVersion};
 use crate::github::{self, Release};
 use crate::system::{Arch, Os, PkgFamily, SystemInfo};
 use crate::{installer, util, verify};
@@ -12,6 +13,13 @@ use std::path::{Path, PathBuf};
 
 /// Repo de las releases del lanzador.
 pub const REPO: &str = "ellaguno/iureapps";
+
+/// Ficha del lanzador en Microsoft Store: en Windows, a quien lo bajó de GitHub se le sugiere.
+pub const STORE: Option<MsStore> = Some(MsStore {
+    product_id: "9MVGZQF7HZXQ",
+    identity: "LaloAbueliux.IurefficientApps",
+    version: StoreVersion::PlusOne,
+});
 
 /// Clave pública con la que se firman las releases de iureapps.
 const PUBKEY: &str = KEY_8F1B;
