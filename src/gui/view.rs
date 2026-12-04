@@ -288,6 +288,78 @@ pub(super) fn two_tone(name: &str, size: f32, accent: Color32) -> LayoutJob {
     job
 }
 
+/// Columnas de la tabla según el ancho. Al angostarse, «Última», «Instalada» y «Estado» (en
+/// ese orden) dejan de ser columnas y se doblan bajo el nombre; el botón se queda siempre.
+/// Celda de estado, instalada o última: (etiqueta al doblarla, texto, color).
+pub(super) type Folded = (&'static str, String, Color32);
+
+pub(super) struct Cols {
+    /// Cuántas de las tres siguen como columnas.
+    shown: usize,
+    /// Ancho mínimo de la columna del nombre.
+    pub app_w: f32,
+    /// Ancho del botón principal y su menú.
+    pub act_w: f32,
+}
+
+impl Cols {
+    fn new(width: f32) -> Self {
+        let shown = match width {
+            w if w >= 1040.0 => 3,
+            w if w >= 870.0 => 2,
+            w if w >= 700.0 => 1,
+            _ => 0,
+        };
+        let act_w = if width < 520.0 { 140.0 } else { 190.0 };
+        // Icono, botón, menú y separaciones; el resto, para el nombre.
+        let app_w = if shown == 0 {
+            (width - 32.0 - act_w - 2.0 * 18.0 - 52.0).clamp(110.0, 230.0)
+        } else {
+            230.0
+        };
+        Cols {
+            shown,
+            app_w,
+            act_w,
+        }
+    }
+
+    fn shown(&self) -> usize {
+        self.shown
+    }
+
+    /// Las celdas (estado, instalada, última) que van como columnas.
+    pub fn columns(&self, ui: &mut Ui, cells: &[Folded; 3]) {
+        for (k, (_, text, color)) in cells.iter().enumerate().take(self.shown) {
+            if k == 0 {
+                ui.label(caps(text, 10.0, *color));
+            } else {
+                ui.label(RichText::new(text).color(*color));
+            }
+        }
+    }
+
+    /// Las que no caben, bajo el nombre (dentro de su celda).
+    pub fn folded(&self, ui: &mut Ui, cells: &[Folded; 3]) {
+        if self.shown == 3 {
+            return;
+        }
+        ui.add_space(3.0);
+        for (k, (label, text, color)) in cells.iter().enumerate().skip(self.shown) {
+            if k == 0 {
+                ui.label(caps(text, 9.5, *color));
+            } else {
+                let text = if label.is_empty() {
+                    text.clone()
+                } else {
+                    format!("{label}: {text}")
+                };
+                ui.add(egui::Label::new(RichText::new(text).size(12.0).color(*color)).truncate());
+            }
+        }
+    }
+}
+
 pub(super) fn status_style(status: &Status) -> (Color32, &'static str) {
     match status {
         Status::NotInstalled => (pal().info, "Disponible para instalar"),
@@ -582,7 +654,8 @@ impl LauncherApp {
         });
     }
 
-    /// Caja de búsqueda y «Actualizar todo» (si hay actualizaciones).
+    /// Caja de búsqueda, «Instalar todo» (si faltan apps) y «Actualizar todo» (si hay
+    /// actualizaciones). Las de `EXTRAS` (IureTI) y las que se ofrecen en la Store no cuentan.
     fn search_and_update(&mut self, ui: &mut Ui, max_w: f32) {
         let size = vec2(ui.available_width(), 32.0);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
@@ -591,8 +664,24 @@ impl LauncherApp {
                     self.status(i) == Status::UpdateAvailable && self.rows[i].busy.is_none()
                 })
                 .collect();
+            let missing: Vec<usize> = match &self.sys {
+                Some(sys) => (0..APPS.len())
+                    .filter(|&i| {
+                        self.status(i) == Status::NotInstalled
+                            && matches!(self.primary_action(i, sys), Some((_, Action::Install)))
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             let label = format!("Actualizar todo ({})", pending.len());
-            let reserve = if pending.is_empty() { 0.0 } else { 190.0 };
+            let install_label = format!("Instalar todo ({})", missing.len());
+            let mut reserve = 0.0;
+            if !pending.is_empty() {
+                reserve += 190.0;
+            }
+            if !missing.is_empty() {
+                reserve += 170.0;
+            }
             let w = (ui.available_width() - reserve).min(max_w).max(120.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
@@ -604,6 +693,13 @@ impl LauncherApp {
                 && flat_button(ui, &label, Some(pal().warn), vec2(0.0, 30.0)).clicked()
             {
                 for i in pending {
+                    self.start_install(i);
+                }
+            }
+            if !missing.is_empty()
+                && flat_button(ui, &install_label, Some(pal().brand), vec2(0.0, 30.0)).clicked()
+            {
+                for i in missing {
                     self.start_install(i);
                 }
             }
@@ -688,6 +784,8 @@ impl LauncherApp {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Ninguna app coincide con el filtro.").color(pal().muted));
             });
+        } else if self.filter == Filter::All && self.search.trim().is_empty() {
+            self.showcase(ui, n);
         }
     }
 
@@ -1365,21 +1463,44 @@ impl LauncherApp {
             .inner_margin(12)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                let cols = Cols::new(ui.available_width());
                 egui::Grid::new("apps-table")
-                    .num_columns(6)
+                    .num_columns(3 + cols.shown())
                     .spacing([18.0, 10.0])
                     .striped(false)
                     .show(ui, |ui| {
-                        for h in ["", "App", "Estado", "Instalada", "Última", ""] {
+                        let heads = ["Estado", "Instalada", "Última"];
+                        caps_label(ui, "", 10.0, pal().faint);
+                        caps_label(ui, "App", 10.0, pal().faint);
+                        for h in &heads[..cols.shown()] {
                             caps_label(ui, h, 10.0, pal().faint);
                         }
+                        caps_label(ui, "", 10.0, pal().faint);
                         ui.end_row();
                         if self.account_matches() {
                             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                             self.icons
                                 .paint(ui.painter(), r, "iurefficient", pal().info);
+                            let (c, t) = self.account_status();
+                            let who = self
+                                .account
+                                .saved
+                                .as_ref()
+                                .map(|s| s.email.clone())
+                                .unwrap_or_else(|| "—".into());
+                            let dom = self
+                                .account
+                                .saved
+                                .as_ref()
+                                .map(|s| s.domain.clone())
+                                .unwrap_or_else(|| "—".into());
+                            let cells = [
+                                ("", t.to_string(), c),
+                                ("", who, pal().muted),
+                                ("", dom, pal().muted),
+                            ];
                             ui.vertical(|ui| {
-                                ui.set_min_width(230.0);
+                                ui.set_min_width(cols.app_w);
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let logo = self.icons.logo(ui, 14.0).interact(Sense::click());
                                 if logo
@@ -1397,24 +1518,10 @@ impl LauncherApp {
                                     )
                                     .extend(),
                                 );
+                                cols.folded(ui, &cells);
                             });
-                            let (c, t) = self.account_status();
-                            ui.label(caps(t, 10.0, c));
-                            let who = self
-                                .account
-                                .saved
-                                .as_ref()
-                                .map(|s| s.email.clone())
-                                .unwrap_or_else(|| "—".into());
-                            ui.label(RichText::new(who).color(pal().muted));
-                            let dom = self
-                                .account
-                                .saved
-                                .as_ref()
-                                .map(|s| s.domain.clone())
-                                .unwrap_or_else(|| "—".into());
-                            ui.label(RichText::new(dom).color(pal().muted));
-                            ui.horizontal(|ui| self.account_actions(ui, 190.0));
+                            cols.columns(ui, &cells);
+                            ui.horizontal(|ui| self.account_actions(ui, cols.act_w));
                             ui.end_row();
                         }
                         for i in items {
@@ -1422,8 +1529,31 @@ impl LauncherApp {
                             let accent = theme::accent(app.accent);
                             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                             self.icons.paint(ui.painter(), r, app.id, accent);
+                            let st = self.status(i);
+                            let (c, t) = status_style(&st);
+                            let inst = self.rows[i]
+                                .installed
+                                .as_ref()
+                                .map(|x| {
+                                    format!(
+                                        "{} · {}",
+                                        x.version.as_deref().unwrap_or("?"),
+                                        x.format.label()
+                                    )
+                                })
+                                .unwrap_or_else(|| "—".into());
+                            let latest = match &self.rows[i].release {
+                                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
+                                Some(Err(_)) => "—".into(),
+                                None => "…".into(),
+                            };
+                            let cells = [
+                                ("", t.to_string(), c),
+                                ("Instalada", inst, pal().muted),
+                                ("Última", latest, pal().muted),
+                            ];
                             ui.vertical(|ui| {
-                                ui.set_min_width(230.0);
+                                ui.set_min_width(cols.app_w);
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let name = egui::Label::new(two_tone(app.name, 15.0, accent))
                                     .extend()
@@ -1442,32 +1572,13 @@ impl LauncherApp {
                                     )
                                     .extend(),
                                 );
+                                cols.folded(ui, &cells);
                             });
-                            let st = self.status(i);
-                            let (c, t) = status_style(&st);
-                            ui.label(caps(t, 10.0, c));
-                            let inst = self.rows[i]
-                                .installed
-                                .as_ref()
-                                .map(|x| {
-                                    format!(
-                                        "{} · {}",
-                                        x.version.as_deref().unwrap_or("?"),
-                                        x.format.label()
-                                    )
-                                })
-                                .unwrap_or_else(|| "—".into());
-                            ui.label(RichText::new(inst).color(pal().muted));
-                            let latest = match &self.rows[i].release {
-                                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
-                                Some(Err(_)) => "—".into(),
-                                None => "…".into(),
-                            };
-                            ui.label(RichText::new(latest).color(pal().muted));
-                            ui.horizontal(|ui| self.tile_actions(ui, i, sys, 190.0));
+                            cols.columns(ui, &cells);
+                            ui.horizontal(|ui| self.tile_actions(ui, i, sys, cols.act_w));
                             ui.end_row();
                         }
-                        self.extra_rows(ui, sys);
+                        self.extra_rows(ui, sys, &cols);
                     });
             });
     }

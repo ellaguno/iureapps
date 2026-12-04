@@ -3,6 +3,7 @@
 mod detail;
 mod extras;
 mod markdown;
+mod showcase;
 mod system_theme;
 mod theme;
 mod view;
@@ -42,6 +43,8 @@ enum Msg {
     Wake,
     SelfProgress(f32),
     SelfDone(Result<selfupdate::Relaunch, String>),
+    /// La sonda iureTI de este equipo, si hay.
+    Iureti(Option<crate::iureti::Local>),
 }
 
 /// Actualización del propio lanzador.
@@ -159,6 +162,10 @@ pub struct LauncherApp {
     store_pending: bool,
     /// La ventana tenía el foco en el fotograma anterior.
     was_focused: bool,
+    /// La sonda iureTI de este equipo (para ligar su interfaz web desde su ficha).
+    iureti: Option<crate::iureti::Local>,
+    /// Captura que muestra el carrusel bajo el mosaico y desde cuándo.
+    carousel: (usize, Instant),
 }
 
 pub fn run() -> Result<(), String> {
@@ -267,6 +274,8 @@ impl LauncherApp {
             self_updating: None,
             store_pending: false,
             was_focused: true,
+            iureti: None,
+            carousel: (0, Instant::now()),
         };
         let (tx, ctx2) = (app.tx.clone(), app.ctx.clone());
         instance::listen(move || Self::send(&tx, &ctx2, Msg::Wake));
@@ -334,6 +343,8 @@ impl LauncherApp {
                 Self::send(&tx, &ctx, Msg::Release(i, r));
             });
         }
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || Self::send(&tx, &ctx, Msg::Iureti(crate::iureti::detect())));
         // Las de la carpeta, entre ellas el propio lanzador (aviso de versión nueva).
         for (k, extra) in EXTRAS.iter().enumerate() {
             self.extras[k] = None;
@@ -419,6 +430,7 @@ impl LauncherApp {
                 }
                 Msg::SelfProgress(p) => self.self_updating = Some(SelfUpdate::Running(p)),
                 Msg::SelfDone(r) => self.self_update_done(r),
+                Msg::Iureti(local) => self.iureti = local,
                 Msg::Shots(id, r) => {
                     let shots = match r {
                         Ok(images) => Shots::Ready(

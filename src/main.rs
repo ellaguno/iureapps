@@ -9,6 +9,7 @@ mod github;
 mod gui;
 mod installer;
 mod instance;
+mod iureti;
 mod plan;
 mod selfupdate;
 mod shots;

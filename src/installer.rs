@@ -461,12 +461,22 @@ fn install_appimage(
     let dir = util::data_dir().join("apps");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(format!("{}.AppImage", app.name));
-    std::fs::copy(file, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
+    // Copiar encima de un AppImage que está corriendo falla con «Text file busy» (ETXTBSY):
+    // se escribe al lado y se renombra, así el proceso abierto conserva el archivo viejo.
+    let tmp = dir.join(format!(".{}.AppImage.new", app.name));
+    let staged = (|| {
+        std::fs::copy(file, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("{}: {e}", dest.display()))
+    })();
+    if let Err(e) = staged {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     let exec = if sys.fuse {
         format!("\"{}\" %F", dest.display())
