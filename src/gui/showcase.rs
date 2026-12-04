@@ -1,6 +1,6 @@
-//! Bajo el mosaico, cuando no hay filtro ni búsqueda: un carrusel con las capturas de la
-//! suite (iureDesk de protagonista) y un esquema de cómo se conectan las apps alrededor de
-//! iureDesk.
+//! Bajo el mosaico, cuando no hay filtro ni búsqueda: un esquema de cómo se conectan las
+//! apps alrededor de iureDesk y un carrusel con las capturas de la suite (iureDesk de
+//! protagonista).
 
 use super::theme::{self, pal};
 use super::view::{caps_label, flat_button, paint_badge, two_tone, Badge};
@@ -18,11 +18,11 @@ const HUB: &str = "iuredesk";
 const LINKS: &[(&str, &str)] = &[
     ("iurefficient", "Cuenta, documentos y CRM"),
     ("iureditor", "Abrir y editar textos"),
-    ("iuretranscribe", "Grabar y transcribir reuniones"),
-    ("iurevoz", "Dictar y responder por voz"),
-    ("iureocr", "Texto de adjuntos escaneados"),
-    ("iuredav", "Adjuntos grandes como enlace"),
-    ("iureproject", "Planes del día en «Hoy»"),
+    ("iuretranscribe", "Grabar y transcribir"),
+    ("iurevoz", "Dictado y voz"),
+    ("iureocr", "Texto de escaneados"),
+    ("iuredav", "Adjuntos como enlace"),
+    ("iureproject", "Planes en «Hoy»"),
 ];
 /// Segundos que se queda cada captura.
 const SLIDE: Duration = Duration::from_secs(6);
@@ -53,10 +53,10 @@ fn header(ui: &mut Ui, n: usize, title: &str, right: &str) {
 }
 
 impl LauncherApp {
-    /// Carrusel y esquema; `n` es el número de la última sección del mosaico.
+    /// Esquema y carrusel; `n` es el número de la última sección del mosaico.
     pub(super) fn showcase(&mut self, ui: &mut Ui, n: usize) {
-        self.carousel_section(ui, n + 1);
-        self.links_section(ui, n + 2);
+        self.links_section(ui, n + 1);
+        self.carousel_section(ui, n + 2);
     }
 
     /// Capturas del carrusel: (id de la app, índice). Las de iureDesk intercaladas con las de
@@ -283,7 +283,7 @@ impl LauncherApp {
             StrokeKind::Inside,
         );
         let center = rect.center() + vec2(0.0, 6.0);
-        let label_w = if narrow { 96.0 } else { 150.0 };
+        let label_w = if narrow { 96.0 } else { 160.0 };
         let rx = (w / 2.0 - label_w / 2.0 - 16.0).min(360.0);
         // Arriba cabe el texto del primer nodo; abajo, el de los últimos.
         let ry = h / 2.0 - 82.0;
@@ -323,12 +323,13 @@ impl LauncherApp {
             // chocar con el centro.
             let name = painter.layout_job(two_tone(node_name(id), 13.0, accent));
             let what = (!narrow).then(|| {
-                let mut job = egui::text::LayoutJob::simple(
+                // Un solo renglón: si no cabe, se corta con «…».
+                let mut job = egui::text::LayoutJob::simple_singleline(
                     what.to_string(),
                     FontId::proportional(11.5),
                     pal().faint,
-                    label_w,
                 );
+                job.wrap = egui::text::TextWrapping::truncate_at_width(label_w);
                 job.halign = egui::Align::Center;
                 painter.layout_job(job)
             });
