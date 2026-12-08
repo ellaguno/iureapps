@@ -10,9 +10,12 @@ use eframe::egui::{
     RichText, Sense, Stroke, StrokeKind, TextFormat, Ui,
 };
 
-pub(super) const CELL_W: f32 = 136.0;
-const CELL_H: f32 = 156.0;
-const CELL_ICON: f32 = 72.0;
+/// Celdas compactas: con la ventana de inicio (1120 px) caben las nueve de la suite en un renglón.
+pub(super) const CELL_W: f32 = 112.0;
+const CELL_H: f32 = 118.0;
+const CELL_ICON: f32 = 52.0;
+/// Tamaño del nombre bajo el icono.
+pub(super) const CELL_NAME: f32 = 13.0;
 
 /// Distintivo de estado en la esquina del icono.
 #[derive(Clone, Copy)]
@@ -64,6 +67,8 @@ pub(super) enum Action {
     Update,
     /// Abrir su ficha en Microsoft Store.
     Store,
+    /// Abrir su página (versión «panel», para una app que no está en la Store).
+    Info,
 }
 
 /// Círculo de color con un glifo dibujado (no depende de que la fuente lo tenga) y un aro
@@ -272,11 +277,16 @@ pub(super) fn nice_date(iso: &str) -> String {
 
 /// Nombre a dos tonos: «Iure» en blanco y el resto en el color de la app.
 pub(super) fn two_tone(name: &str, size: f32, accent: Color32) -> LayoutJob {
-    let split = name
-        .char_indices()
-        .nth(4)
-        .map(|(i, _)| i)
-        .unwrap_or(name.len());
+    // Los nombres de la suite tras «iure»; «Más apps» tras la primera palabra; un fork como
+    // «mermaid», de un solo color.
+    let split = if name.to_lowercase().starts_with("iure") {
+        name.char_indices()
+            .nth(4)
+            .map(|(i, _)| i)
+            .unwrap_or(name.len())
+    } else {
+        name.find(' ').map_or(name.len(), |i| i + 1)
+    };
     let mut job = LayoutJob::default();
     let fmt = |color| TextFormat {
         font_id: theme::bold_font(size),
@@ -659,12 +669,16 @@ impl LauncherApp {
     fn search_and_update(&mut self, ui: &mut Ui, max_w: f32) {
         let size = vec2(ui.available_width(), 32.0);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+            // En la versión «panel» no se instala ni actualiza nada desde aquí.
             let pending: Vec<usize> = (0..APPS.len())
                 .filter(|&i| {
-                    self.status(i) == Status::UpdateAvailable && self.rows[i].busy.is_none()
+                    !self.panel
+                        && self.status(i) == Status::UpdateAvailable
+                        && self.rows[i].busy.is_none()
                 })
                 .collect();
             let missing: Vec<usize> = match &self.sys {
+                Some(_) if self.panel => Vec::new(),
                 Some(sys) => (0..APPS.len())
                     .filter(|&i| {
                         self.status(i) == Status::NotInstalled
@@ -765,7 +779,7 @@ impl LauncherApp {
             Self::section_title(ui, n, title, apps);
             let width = ui.available_width();
             let cols = ((width / CELL_W).floor() as usize).max(1);
-            let cell_w = (width / cols as f32).floor().min(CELL_W * 1.3);
+            let cell_w = (width / cols as f32).floor().min(CELL_W * 1.15);
             for row in items.chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -821,7 +835,7 @@ impl LauncherApp {
             );
         }
         let icon = Rect::from_center_size(
-            pos2(rect.center().x, rect.top() + 18.0 + CELL_ICON / 2.0),
+            pos2(rect.center().x, rect.top() + 12.0 + CELL_ICON / 2.0),
             vec2(CELL_ICON, CELL_ICON),
         );
         if icon_id == FOLDER {
@@ -837,29 +851,30 @@ impl LauncherApp {
             );
         }
         if let Some(b) = badge {
-            paint_badge(&painter, icon.right_bottom() - vec2(4.0, 4.0), 11.0, b, bg);
+            paint_badge(&painter, icon.right_bottom() - vec2(3.0, 3.0), 8.5, b, bg);
         }
-        let text_w = w - 16.0;
+        let text_w = w - 10.0;
         let mut name = name;
         name.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
         let name = ui.fonts_mut(|f| f.layout_job(name));
-        let y = icon.bottom() + 12.0;
+        let y = icon.bottom() + 8.0;
         painter.galley(
             pos2(rect.center().x - name.size().x / 2.0, y),
             name,
             pal().text,
         );
-        let y = y + 22.0;
+        let y = y + 19.0;
         match progress {
             Some(p) => {
-                let bar = Rect::from_center_size(pos2(rect.center().x, y + 7.0), vec2(72.0, 4.0));
+                let bar =
+                    Rect::from_center_size(pos2(rect.center().x, y + 6.0), vec2(CELL_ICON, 4.0));
                 painter.rect_filled(bar, CornerRadius::same(2), pal().line);
                 let mut done = bar;
                 done.set_width(bar.width() * p.clamp(0.0, 1.0));
                 painter.rect_filled(done, CornerRadius::same(2), accent);
             }
             None => {
-                let mut job = LayoutJob::simple_singleline(line.0, theme::font(12.0), line.1);
+                let mut job = LayoutJob::simple_singleline(line.0, theme::font(11.0), line.1);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
                 let g = ui.fonts_mut(|f| f.layout_job(job));
                 painter.galley(pos2(rect.center().x - g.size().x / 2.0, y), g, line.1);
@@ -898,7 +913,7 @@ impl LauncherApp {
         let cell = Cell {
             icon_id: app.id,
             accent,
-            name: two_tone(app.name, 14.5, accent),
+            name: two_tone(app.name, CELL_NAME, accent),
             line,
             badge,
             dim,
@@ -946,7 +961,7 @@ impl LauncherApp {
         let cell = Cell {
             icon_id: "iurefficient",
             accent: pal().info,
-            name: two_tone("Iurefficient", 14.5, pal().info),
+            name: two_tone("Iurefficient", CELL_NAME, pal().info),
             line: (text.to_string(), color),
             badge,
             dim: false,
@@ -978,6 +993,15 @@ impl LauncherApp {
         if self.rows[i].busy.is_some() {
             return None;
         }
+        // Versión «panel» (Microsoft Store): abrir lo instalado o ir a su ficha, nada más.
+        if self.panel {
+            return match APPS[i].store_for(sys) {
+                _ if self.rows[i].installed.is_some() => Some(("Abrir", Action::Open)),
+                Some(_) if self.rows[i].detected => Some(("Instalar", Action::Store)),
+                Some(_) => None,
+                None => Some(("Más información", Action::Info)),
+            };
+        }
         let has_release = matches!(self.rows[i].release, Some(Ok(_))) && APPS[i].supports(sys);
         let installed = self.rows[i].installed.is_some();
         if self.store_offer(i, sys).is_some() {
@@ -999,6 +1023,7 @@ impl LauncherApp {
             Action::Open => self.launch(i),
             Action::Install | Action::Update => self.start_install(i),
             Action::Store => self.open_store(i),
+            Action::Info => super::open_link(format!("https://github.com/{}", APPS[i].repo)),
         }
     }
 
@@ -1342,6 +1367,10 @@ impl LauncherApp {
     }
 
     fn tile_actions(&mut self, ui: &mut Ui, i: usize, sys: &SystemInfo, width: f32) {
+        if self.panel {
+            self.panel_actions(ui, i, sys, width);
+            return;
+        }
         let app: &'static AppDef = &APPS[i];
         if let Some(text) = self.rows[i].busy.clone() {
             let p = self.rows[i].progress.unwrap_or(0.0);
@@ -1451,6 +1480,38 @@ impl LauncherApp {
                     }
                 }
             });
+        });
+    }
+
+    /// Acciones de la versión «panel»: la principal (abrir, ir a la Store o a su página) y un
+    /// menú con lo que no instala nada.
+    fn panel_actions(&mut self, ui: &mut Ui, i: usize, sys: &SystemInfo, width: f32) {
+        let app: &'static AppDef = &APPS[i];
+        let size = vec2(width - 44.0, 36.0);
+        match self.primary_action(i, sys) {
+            Some((label, action)) => {
+                if flat_button(ui, label, Some(pal().text), size).clicked() {
+                    self.run_action(i, action);
+                }
+            }
+            None => {
+                ui.add_enabled_ui(false, |ui| flat_button(ui, "No disponible", None, size));
+            }
+        }
+        ui.add_space(8.0);
+        let menu = egui::Button::new(RichText::new("···").size(15.0).color(pal().text))
+            .min_size(vec2(36.0, 36.0));
+        egui::containers::menu::MenuButton::from_button(menu).ui(ui, |ui| {
+            ui.set_min_width(200.0);
+            if ui.button("Ver detalles").clicked() {
+                self.selected = Some(Selected::App(i));
+            }
+            if app.store_for(sys).is_some() && ui.button("Ver en Microsoft Store").clicked() {
+                self.open_store(i);
+            }
+            if ui.button("Página del proyecto").clicked() {
+                super::open_link(format!("https://github.com/{}", app.repo));
+            }
         });
     }
 

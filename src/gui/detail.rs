@@ -209,7 +209,7 @@ impl LauncherApp {
 
         self.app_actions(ui, i, sys);
         ui.add_space(12.0);
-        if self.rows[i].busy.is_none() {
+        if self.rows[i].busy.is_none() && !self.panel {
             self.tile_options(ui, i, sys);
         }
         if self.status(i) == Status::Unsupported && self.store_offer(i, sys).is_none() {
@@ -273,6 +273,7 @@ impl LauncherApp {
                         Action::Open => Kind::Open,
                         Action::Install | Action::Store => Kind::Install,
                         Action::Update => Kind::Update,
+                        Action::Info => Kind::Plain,
                     };
                     let b = button(ui, label, kind);
                     let b = if matches!(action, Action::Store) {
@@ -284,6 +285,7 @@ impl LauncherApp {
                         self.run_action(i, action);
                     }
                     if matches!(action, Action::Store)
+                        && !self.panel
                         && matches!(self.rows[i].release, Some(Ok(_)))
                         && app.supports(sys)
                         && button(ui, "Instalador de GitHub", Kind::Plain)
@@ -306,6 +308,7 @@ impl LauncherApp {
             }
             let has_release = matches!(self.rows[i].release, Some(Ok(_))) && app.supports(sys);
             if installed
+                && !self.panel
                 && has_release
                 && self.status(i) == Status::UpToDate
                 && button(ui, "Reinstalar", Kind::Plain)
@@ -314,14 +317,17 @@ impl LauncherApp {
             {
                 self.start_install(i);
             }
-            if installed && button(ui, "Desinstalar…", Kind::Danger).clicked() {
+            if installed && !self.panel && button(ui, "Desinstalar…", Kind::Danger).clicked() {
                 self.confirm_uninstall = Some(i);
             }
             ui.add_space(10.0);
-            link(ui, "Novedades ↗", &self.notes_url(i));
-            ui.add_space(6.0);
-            link(ui, "Versiones ↗", &app.release_url());
-            ui.add_space(6.0);
+            // Las páginas de versiones traen los instaladores: no en la versión «panel».
+            if !self.panel {
+                link(ui, "Novedades ↗", &self.notes_url(i));
+                ui.add_space(6.0);
+                link(ui, "Versiones ↗", &app.release_url());
+                ui.add_space(6.0);
+            }
             link(ui, "GitHub ↗", &format!("https://github.com/{}", app.repo));
             if let Some(store) = app.store_for(sys) {
                 ui.add_space(6.0);

@@ -3,14 +3,29 @@
 
 use super::detail::{button, fact, link, section, Kind};
 use super::theme::{self, pal};
-use super::view::{caps_label, nice_date, two_tone, Badge, Cell, Cols, CELL_W, FOLDER};
+use super::view::{caps_label, nice_date, two_tone, Badge, Cell, Cols, CELL_NAME, CELL_W, FOLDER};
 use super::{Filter, LauncherApp, Selected};
-use crate::catalog::{ExtraDef, WayAction, EXTRAS, MOBILE_ANDROID, MOBILE_IOS};
+use crate::catalog::{ExtraDef, Origin, Way, WayAction, EXTRAS, MOBILE_ANDROID, MOBILE_IOS};
 use crate::github::Release;
 use crate::iureti::Local;
 use crate::system::SystemInfo;
 use eframe::egui::{self, vec2, Color32, CornerRadius, Painter, Rect, RichText, Stroke, Ui};
 use std::time::{Duration, Instant};
+
+/// Qué es el lanzador en su versión de Microsoft Store («panel»), que no instala nada.
+const PANEL_ABOUT: &str =
+    "Panel de las apps de escritorio de Iurefficient: ve cuáles tienes, ábrelas, \
+conecta tu cuenta de Iurefficient una vez para todas y ve a la ficha de cada app en Microsoft \
+Store para instalarla; la Store las mantiene al día.";
+
+/// De dónde viene, para su ficha.
+fn origin_text(o: Origin) -> String {
+    match o {
+        Origin::App => "App de Iurefficient".into(),
+        Origin::Base => "Proyecto propio".into(),
+        Origin::Fork(up) => format!("Fork de {up}"),
+    }
+}
 
 /// ¿Es el propio lanzador?
 fn is_self(e: &ExtraDef) -> bool {
@@ -48,6 +63,12 @@ impl LauncherApp {
 
     fn extra_release(&self, k: usize) -> Option<&Release> {
         self.extras[k].as_ref().and_then(|r| r.as_ref().ok())
+    }
+
+    /// ¿Se ofrece esta forma? En la versión «panel» (Microsoft Store) solo las páginas, no las
+    /// descargas ni los comandos de instalación.
+    fn way_allowed(&self, way: &Way) -> bool {
+        !self.panel || matches!(way.action, WayAction::Url(_))
     }
 
     /// La sonda iureTI de este equipo, si `k` es iureTI y está aquí.
@@ -89,7 +110,8 @@ impl LauncherApp {
             let at =
                 rect.min + vec2(gap, gap) + vec2((k % 2) as f32, (k / 2) as f32) * (mini + gap);
             let r = Rect::from_min_size(at, vec2(mini, mini));
-            self.icons.paint(painter, r, e.id, theme::accent(e.accent));
+            self.icons
+                .paint(painter, r, e.icon, theme::accent(e.accent));
         }
     }
 
@@ -98,11 +120,8 @@ impl LauncherApp {
         let cell = Cell {
             icon_id: FOLDER,
             accent: pal().info,
-            name: two_tone("Más apps", 14.5, pal().info),
-            line: (
-                format!("{n} {}", if n == 1 { "app" } else { "apps" }),
-                pal().muted,
-            ),
+            name: two_tone("Más apps", CELL_NAME, pal().info),
+            line: (format!("{n} más"), pal().muted),
             // Avisa si el propio lanzador tiene versión nueva.
             badge: self.self_update.as_ref().map(|_| Badge::Update),
             dim: false,
@@ -123,26 +142,41 @@ impl LauncherApp {
         ui.add_space(4.0);
         ui.label(
             RichText::new(
-                "Otras apps de Iurefficient. No las instala el lanzador: cada ficha dice cómo \
-                 instalarlas.",
+                "Otras apps de Iurefficient y los proyectos en que se basan. El lanzador no los \
+                 instala: cada ficha dice de dónde viene y cómo obtenerlo.",
             )
             .size(14.0)
             .color(pal().muted),
         );
-        ui.add_space(18.0);
-        let items: Vec<usize> = (0..EXTRAS.len())
-            .filter(|&k| self.extra_matches(k))
-            .collect();
         let width = ui.available_width();
         let cols = ((width / CELL_W).floor() as usize).max(1);
-        let cell_w = (width / cols as f32).floor().min(CELL_W * 1.3);
-        for row in items.chunks(cols) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                for &k in row {
-                    self.extra_cell(ui, k, sys, cell_w);
-                }
-            });
+        let cell_w = (width / cols as f32).floor().min(CELL_W * 1.15);
+        let group = |o: Origin| match o {
+            Origin::App => 0,
+            Origin::Base => 1,
+            Origin::Fork(_) => 2,
+        };
+        for (g, title) in ["Apps", "Base de la suite", "Forks"]
+            .into_iter()
+            .enumerate()
+        {
+            let items: Vec<usize> = (0..EXTRAS.len())
+                .filter(|&k| group(EXTRAS[k].origin) == g && self.extra_matches(k))
+                .collect();
+            if items.is_empty() {
+                continue;
+            }
+            ui.add_space(18.0);
+            caps_label(ui, title, 11.0, pal().muted);
+            ui.add_space(6.0);
+            for row in items.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    for &k in row {
+                        self.extra_cell(ui, k, sys, cell_w);
+                    }
+                });
+            }
         }
     }
 
@@ -163,9 +197,9 @@ impl LauncherApp {
             (e.tagline.to_string(), pal().muted)
         };
         let cell = Cell {
-            icon_id: e.id,
+            icon_id: e.icon,
             accent,
-            name: two_tone(e.name, 14.5, accent),
+            name: two_tone(e.name, CELL_NAME, accent),
             line,
             badge,
             dim: false,
@@ -205,6 +239,9 @@ impl LauncherApp {
     fn ways_menu(&mut self, ui: &mut Ui, k: usize, _sys: &SystemInfo) {
         let e: &'static ExtraDef = &EXTRAS[k];
         for (w, way) in e.ways.iter().enumerate() {
+            if !self.way_allowed(way) {
+                continue;
+            }
             let label = if self.just_copied(k, w) {
                 "Copiado ✓"
             } else {
@@ -259,7 +296,7 @@ impl LauncherApp {
     pub(super) fn extra_detail(&mut self, ui: &mut Ui, k: usize, sys: &SystemInfo) {
         let e: &'static ExtraDef = &EXTRAS[k];
         let accent = theme::accent(e.accent);
-        self.hero(ui, e.id, accent, |ui| {
+        self.hero(ui, e.icon, accent, |ui| {
             ui.add(egui::Label::new(two_tone(e.name, 30.0, accent)).truncate());
             ui.add(
                 egui::Label::new(
@@ -273,12 +310,25 @@ impl LauncherApp {
 
         self.extra_actions(ui, k, sys);
 
-        section(ui, "Formas de instalarla");
+        let any_way = e.ways.iter().any(|w| self.way_allowed(w));
+        if any_way {
+            section(
+                ui,
+                if e.has_releases() {
+                    "Formas de instalarla"
+                } else {
+                    "Dónde está"
+                },
+            );
+        }
         egui::Grid::new(("ways", k))
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
                 for (w, way) in e.ways.iter().enumerate() {
+                    if !self.way_allowed(way) {
+                        continue;
+                    }
                     let verb = match way.action {
                         _ if self.just_copied(k, w) => "Copiado ✓",
                         WayAction::Asset(_) => "Descargar",
@@ -318,8 +368,10 @@ impl LauncherApp {
                 }
             });
 
-        section(ui, "Capturas");
-        self.shots_strip(ui, e.id, e.repo);
+        if e.has_releases() {
+            section(ui, "Capturas");
+            self.shots_strip(ui, e.id, e.repo);
+        }
 
         section(ui, "Detalles");
         ui.horizontal_wrapped(|ui| {
@@ -332,18 +384,26 @@ impl LauncherApp {
             if let Some(l) = self.local(k) {
                 fact(ui, "Interfaz web", &l.url, pal().text);
             }
-            let latest = match &self.extras[k] {
-                Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
-                Some(Err(err)) => err.clone(),
-                None => "Consultando…".into(),
-            };
-            fact(ui, "Última versión", &latest, pal().text);
+            if e.has_releases() {
+                let latest = match &self.extras[k] {
+                    Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
+                    Some(Err(err)) => err.clone(),
+                    None => "Consultando…".into(),
+                };
+                fact(ui, "Última versión", &latest, pal().text);
+            }
+            fact(ui, "Origen", &origin_text(e.origin), pal().text);
             fact(ui, "Plataformas", e.platforms, pal().text);
             fact(ui, "Repositorio", e.repo, pal().muted);
         });
 
         section(ui, "Acerca de");
-        ui.label(RichText::new(e.description).size(15.0).color(pal().text));
+        let about = if is_self(e) && self.panel {
+            PANEL_ABOUT
+        } else {
+            e.description
+        };
+        ui.label(RichText::new(about).size(15.0).color(pal().text));
         if let Some(r) = self.extra_release(k) {
             let notes = r.body.as_deref().unwrap_or("").trim().to_string();
             let version = r.version().to_string();
@@ -397,7 +457,11 @@ impl LauncherApp {
                     super::open_link(&l.url);
                 }
             }
-            match e.primary_way(sys) {
+            let primary = e
+                .primary_way(sys)
+                .filter(|w| self.way_allowed(w))
+                .or_else(|| e.ways.iter().find(|w| self.way_allowed(w)));
+            match primary {
                 // Ya está en este equipo: no hace falta ofrecer instalarla.
                 Some(_) if local.is_some() => {}
                 Some(p) => {
@@ -417,6 +481,8 @@ impl LauncherApp {
                         self.run_way(ui.ctx(), k, w);
                     }
                 }
+                // En la versión «panel» la del propio lanzador no tiene nada que ofrecer.
+                None if self.panel => {}
                 None => {
                     ui.label(
                         RichText::new(format!("No corre en {}.", sys.platform_label()))
@@ -425,19 +491,26 @@ impl LauncherApp {
                 }
             }
             ui.add_space(10.0);
-            let notes = self
-                .extra_release(k)
-                .map(|r| r.html_url.clone())
-                .unwrap_or_else(|| e.release_url());
-            link(ui, "Novedades ↗", &notes);
-            ui.add_space(6.0);
-            link(
-                ui,
-                "Versiones ↗",
-                &format!("https://github.com/{}/releases", e.repo),
-            );
-            ui.add_space(6.0);
+            // Las páginas de versiones traen los instaladores: no en la versión «panel».
+            if e.has_releases() && !self.panel {
+                let notes = self
+                    .extra_release(k)
+                    .map(|r| r.html_url.clone())
+                    .unwrap_or_else(|| e.release_url());
+                link(ui, "Novedades ↗", &notes);
+                ui.add_space(6.0);
+                link(
+                    ui,
+                    "Versiones ↗",
+                    &format!("https://github.com/{}/releases", e.repo),
+                );
+                ui.add_space(6.0);
+            }
             link(ui, "GitHub ↗", &format!("https://github.com/{}", e.repo));
+            if let Origin::Fork(up) = e.origin {
+                ui.add_space(6.0);
+                link(ui, "Original ↗", &format!("https://github.com/{up}"));
+            }
         });
         if let Some(l) = self.local(k).filter(|l| !l.running) {
             ui.add_space(6.0);
@@ -473,7 +546,7 @@ impl LauncherApp {
             let e: &'static ExtraDef = &EXTRAS[k];
             let accent = theme::accent(e.accent);
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
-            self.icons.paint(ui.painter(), r, e.id, accent);
+            self.icons.paint(ui.painter(), r, e.icon, accent);
             let (c, t) = self.extra_status(k);
             let inst = if is_self(e) {
                 env!("CARGO_PKG_VERSION").to_string()
@@ -484,6 +557,7 @@ impl LauncherApp {
             };
             let latest = match &self.extras[k] {
                 Some(Ok(r)) => format!("{} · {}", r.version(), nice_date(r.date())),
+                _ if !e.has_releases() => "—".into(),
                 Some(Err(_)) => "—".into(),
                 None => "…".into(),
             };
