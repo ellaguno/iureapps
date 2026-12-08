@@ -348,6 +348,10 @@ impl LauncherApp {
         // Las de la carpeta, entre ellas el propio lanzador (aviso de versión nueva).
         for (k, extra) in EXTRAS.iter().enumerate() {
             self.extras[k] = None;
+            // Los proyectos base y los forks no publican releases.
+            if !extra.has_releases() {
+                continue;
+            }
             let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
             std::thread::spawn(move || {
                 let r = github::latest_release(extra.repo, None);

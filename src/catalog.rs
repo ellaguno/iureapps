@@ -268,10 +268,25 @@ pub enum WayAction {
     Url(&'static str),
 }
 
-/// Otras apps de uso de Iurefficient que el lanzador no instala: van en la carpeta del
-/// mosaico, con su ficha y sus formas de instalarlas.
+/// De dónde sale un elemento de la carpeta «Más apps».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// App que se instala aparte, con sus releases.
+    App,
+    /// Proyecto propio en que se basan las apps (biblioteca, sin instalador ni releases).
+    Base,
+    /// Fork de otro proyecto (`dueño/repo` del original), para mejorarlo o para aparecer en él.
+    Fork(&'static str),
+}
+
+/// Otras apps de uso de Iurefficient que el lanzador no instala, y los proyectos en que se
+/// basan: van en la carpeta del mosaico, con su ficha y cómo obtenerlos.
 pub struct ExtraDef {
     pub id: &'static str,
+    /// Icono: el de la app; un proyecto sin icono propio usa el de Iurefficient
+    /// (`"iurefficient"`) y un fork el genérico (`"fork"`).
+    pub icon: &'static str,
+    pub origin: Origin,
     pub name: &'static str,
     pub repo: &'static str,
     pub description: &'static str,
@@ -288,6 +303,8 @@ pub struct ExtraDef {
 pub static EXTRAS: &[ExtraDef] = &[
     ExtraDef {
         id: "iureapps",
+        icon: "iureapps",
+        origin: Origin::App,
         name: "iureApps",
         repo: "ellaguno/iureapps",
         description: "Este lanzador: instala, actualiza y abre las apps de escritorio de Iurefficient.",
@@ -331,6 +348,8 @@ pub static EXTRAS: &[ExtraDef] = &[
     },
     ExtraDef {
         id: "iureti",
+        icon: "iureti",
+        origin: Origin::App,
         name: "iureTI",
         repo: "ellaguno/iureTI",
         description: "Sonda que descubre PCs, servidores, switches, impresoras y access points de la red y los manda al inventario de Iurefficient.",
@@ -373,7 +392,162 @@ pub static EXTRAS: &[ExtraDef] = &[
             },
         ],
     },
+    ExtraDef {
+        id: "iurefficient-ui",
+        icon: "iurefficient",
+        origin: Origin::Base,
+        name: "iurefficient-ui",
+        repo: "ellaguno/iurefficient-ui",
+        description: "Kit de interfaz compartido por las apps de escritorio de Iurefficient, en Rust y egui: tema claro y oscuro, tipografía, iconos, ventana y textos en español e inglés. Lo usan iureDesk, iureditor e iureProject.",
+        tagline: "Kit de interfaz de la suite",
+        hint: "Base de las apps de escritorio",
+        accent: [99, 102, 241],
+        platforms: "Biblioteca de Rust",
+        kind: "Proyecto base",
+        ways: BASE_WAYS_UI,
+    },
+    ExtraDef {
+        id: "iure-doc",
+        icon: "iurefficient",
+        origin: Origin::Base,
+        name: "iure-doc",
+        repo: "ellaguno/iure-doc",
+        description: "El documento de la suite: Markdown que se lee y se vuelve a escribir sin pérdidas, su editor por bloques para egui (WYSIWYG, tablas, diagramas, corrector) y la exportación a HTML, DOCX y PDF. Lo usan iureDesk, iureditor e iureProject.",
+        tagline: "Documento y editor Markdown",
+        hint: "Base de las apps de escritorio",
+        accent: [16, 185, 129],
+        platforms: "Biblioteca de Rust",
+        kind: "Proyecto base",
+        ways: BASE_WAYS_DOC,
+    },
+    ExtraDef {
+        id: "iurefficient-connect",
+        icon: "iurefficient",
+        origin: Origin::Base,
+        name: "iurefficient-connect",
+        repo: "ellaguno/iurefficient-connect",
+        description: "Conector común de las apps de escritorio con una instancia de Iurefficient: inicio de sesión, REST, WebDAV, MCP y la sesión guardada en el llavero del sistema. Lo usan este lanzador y todas las apps de la suite.",
+        tagline: "Conector con Iurefficient",
+        hint: "Base de las apps de escritorio",
+        accent: [245, 158, 11],
+        platforms: "Biblioteca de Rust",
+        kind: "Proyecto base",
+        ways: BASE_WAYS_CONNECT,
+    },
+    ExtraDef {
+        id: "mermaid",
+        icon: "fork",
+        origin: Origin::Fork("xmiksay/mermaid"),
+        name: "mermaid",
+        repo: "ellaguno/mermaid",
+        description: "Fork del motor de diagramas Mermaid en Rust (mermaid-svg) con el que iureDesk e iureditor dibujan diagramas, mapas mentales y Gantt. Las correcciones se proponen al proyecto original.",
+        tagline: "Diagramas Mermaid en Rust",
+        hint: "Fork de xmiksay/mermaid",
+        accent: [100, 116, 139],
+        platforms: "Biblioteca de Rust",
+        kind: "Fork",
+        ways: FORK_WAYS_MERMAID,
+    },
+    ExtraDef {
+        id: "awesome-mcp-servers",
+        icon: "fork",
+        origin: Origin::Fork("punkpeye/awesome-mcp-servers"),
+        name: "awesome-mcp-servers",
+        repo: "ellaguno/awesome-mcp-servers",
+        description: "Fork de la lista de servidores MCP más conocida, para proponer en ella los servidores MCP de las apps de la suite (como los de iureTranscribe e iureOCR).",
+        tagline: "Lista de servidores MCP",
+        hint: "Fork de punkpeye/awesome-mcp-servers",
+        accent: [100, 116, 139],
+        platforms: "Lista en GitHub",
+        kind: "Fork",
+        ways: FORK_WAYS_MCP,
+    },
+    ExtraDef {
+        id: "awesome-markdown-editors",
+        icon: "fork",
+        origin: Origin::Fork("mundimark/awesome-markdown-editors"),
+        name: "awesome-markdown-editors",
+        repo: "ellaguno/awesome-markdown-editors",
+        description: "Fork de la lista de editores de Markdown, para proponer en ella a iureditor.",
+        tagline: "Lista de editores Markdown",
+        hint: "Fork de mundimark/awesome-markdown-editors",
+        accent: [100, 116, 139],
+        platforms: "Lista en GitHub",
+        kind: "Fork",
+        ways: FORK_WAYS_MD,
+    },
+    ExtraDef {
+        id: "winget-pkgs",
+        icon: "fork",
+        origin: Origin::Fork("microsoft/winget-pkgs"),
+        name: "winget-pkgs",
+        repo: "ellaguno/winget-pkgs",
+        description: "Fork del repositorio de paquetes de winget (el administrador de paquetes de Windows), desde donde se proponen los manifiestos de las apps de la suite para instalarlas con «winget install».",
+        tagline: "Paquetes de winget",
+        hint: "Fork de microsoft/winget-pkgs",
+        accent: [100, 116, 139],
+        platforms: "Repositorio de manifiestos",
+        kind: "Fork",
+        ways: FORK_WAYS_WINGET,
+    },
 ];
+
+/// Formas de obtener un proyecto que no se instala: verlo en GitHub y copiar cómo clonarlo; en
+/// un fork, también el original.
+macro_rules! repo_ways {
+    ($name:ident, $repo:literal) => {
+        const $name: &[Way] = &[
+            Way {
+                label: "Ver en GitHub",
+                os: None,
+                action: WayAction::Url(concat!("https://github.com/", $repo)),
+            },
+            Way {
+                label: "Copiar el comando para clonarlo",
+                os: None,
+                action: WayAction::Command(concat!("git clone https://github.com/", $repo)),
+            },
+        ];
+    };
+    ($name:ident, $repo:literal, $upstream:literal) => {
+        const $name: &[Way] = &[
+            Way {
+                label: "Ver el fork en GitHub",
+                os: None,
+                action: WayAction::Url(concat!("https://github.com/", $repo)),
+            },
+            Way {
+                label: "Ver el proyecto original",
+                os: None,
+                action: WayAction::Url(concat!("https://github.com/", $upstream)),
+            },
+            Way {
+                label: "Copiar el comando para clonarlo",
+                os: None,
+                action: WayAction::Command(concat!("git clone https://github.com/", $repo)),
+            },
+        ];
+    };
+}
+repo_ways!(BASE_WAYS_UI, "ellaguno/iurefficient-ui");
+repo_ways!(BASE_WAYS_DOC, "ellaguno/iure-doc");
+repo_ways!(BASE_WAYS_CONNECT, "ellaguno/iurefficient-connect");
+repo_ways!(FORK_WAYS_MERMAID, "ellaguno/mermaid", "xmiksay/mermaid");
+repo_ways!(
+    FORK_WAYS_MCP,
+    "ellaguno/awesome-mcp-servers",
+    "punkpeye/awesome-mcp-servers"
+);
+repo_ways!(
+    FORK_WAYS_MD,
+    "ellaguno/awesome-markdown-editors",
+    "mundimark/awesome-markdown-editors"
+);
+repo_ways!(
+    FORK_WAYS_WINGET,
+    "ellaguno/winget-pkgs",
+    "microsoft/winget-pkgs"
+);
 
 pub fn find(id: &str) -> Option<&'static AppDef> {
     APPS.iter().find(|a| a.id.eq_ignore_ascii_case(id))
@@ -470,8 +644,17 @@ impl ExtraDef {
         format!("https://github.com/{}/releases/latest", self.repo)
     }
 
-    /// Forma recomendada en este equipo: la de su sistema (en Linux con RPM, el `.rpm`).
+    /// ¿Publica releases? Los proyectos base y los forks no.
+    pub fn has_releases(&self) -> bool {
+        self.origin == Origin::App
+    }
+
+    /// Forma recomendada en este equipo: la de su sistema (en Linux con RPM, el `.rpm`); en un
+    /// proyecto sin instalador, verlo en GitHub.
     pub fn primary_way(&self, sys: &SystemInfo) -> Option<&Way> {
+        if !self.has_releases() {
+            return self.ways.first();
+        }
         let rpm = self
             .ways
             .iter()

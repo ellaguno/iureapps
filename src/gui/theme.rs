@@ -358,10 +358,39 @@ fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
 }
 
+/// Icono genérico de un fork (no es de la suite): fondo pizarra y una rama de git, el tronco
+/// con dos nodos y la rama que sale de él hacia un tercero, en azul de la marca.
+fn paint_fork_icon(painter: &Painter, rect: Rect) {
+    let s = rect.width();
+    let slate = Color32::from_rgb(71, 85, 105);
+    painter.rect_filled(rect, CornerRadius::same((s * 0.22) as u8), slate);
+    let white = Color32::from_rgb(246, 246, 248);
+    let line = Stroke::new((s * 0.06).max(1.5), white);
+    let at = |x: f32, y: f32| pos2(rect.left() + s * x, rect.top() + s * y);
+    let (top, bottom, side) = (at(0.36, 0.26), at(0.36, 0.74), at(0.66, 0.30));
+    painter.line_segment([top, bottom], line);
+    let branch = egui::epaint::CubicBezierShape::from_points_stroke(
+        [side, at(0.66, 0.52), at(0.36, 0.44), at(0.36, 0.62)],
+        false,
+        Color32::TRANSPARENT,
+        line,
+    );
+    painter.add(branch);
+    let r = s * 0.085;
+    for p in [top, bottom] {
+        painter.circle(p, r, slate, line);
+    }
+    painter.circle(side, r, pal().brand, line);
+}
+
 /// Icono al estilo de la suite (fondo azul marino y el semicírculo de Iurefficient) con un
 /// símbolo propio, para las apps que todavía no publican icono.
 pub fn paint_drawn_icon(painter: &Painter, rect: Rect, app_id: &str, accent: Color32) {
     let s = rect.width();
+    if app_id == "fork" {
+        paint_fork_icon(painter, rect);
+        return;
+    }
     painter.rect_filled(rect, CornerRadius::same((s * 0.22) as u8), pal().brand_navy);
     // Semicírculo superior (la «cúpula» del logotipo).
     let c = pos2(rect.center().x, rect.top() + s * 0.12);
