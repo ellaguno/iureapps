@@ -66,6 +66,13 @@ pub fn from_store() -> bool {
     false
 }
 
+/// Versión «panel»: la de Microsoft Store no descarga, instala, actualiza ni desinstala nada
+/// (Microsoft no la acepta como tienda, políticas 10.1.6 y 10.2.4.1): abre las apps, maneja la
+/// cuenta y manda a la ficha de cada app en la Store. `IUREAPPS_PANEL=1` la fuerza para probarla.
+pub fn panel_mode() -> bool {
+    from_store() || std::env::var_os("IUREAPPS_PANEL").is_some_and(|v| v == "1")
+}
+
 /// Cómo se instaló este ejecutable, según dónde está.
 pub fn method(sys: &SystemInfo) -> Result<Method, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

@@ -164,6 +164,9 @@ pub struct LauncherApp {
     was_focused: bool,
     /// La sonda iureTI de este equipo (para ligar su interfaz web desde su ficha).
     iureti: Option<crate::iureti::Local>,
+    /// Versión «panel» de Microsoft Store: no instala ni desinstala nada
+    /// ([`selfupdate::panel_mode`]).
+    panel: bool,
     /// Captura que muestra el carrusel bajo el mosaico y desde cuándo.
     carousel: (usize, Instant),
 }
@@ -275,6 +278,7 @@ impl LauncherApp {
             store_pending: false,
             was_focused: true,
             iureti: None,
+            panel: selfupdate::panel_mode(),
             carousel: (0, Instant::now()),
         };
         let (tx, ctx2) = (app.tx.clone(), app.ctx.clone());
@@ -503,6 +507,9 @@ impl LauncherApp {
     }
 
     fn start_install(&mut self, i: usize) {
+        if self.panel {
+            return;
+        }
         let Some(sys) = self.sys.clone() else { return };
         let app: &'static AppDef = &APPS[i];
         let row = &self.rows[i];
@@ -557,6 +564,9 @@ impl LauncherApp {
     }
 
     fn start_uninstall(&mut self, i: usize) {
+        if self.panel {
+            return;
+        }
         let Some(inst) = self.rows[i].installed.clone() else {
             return;
         };

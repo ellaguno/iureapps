@@ -5,12 +5,18 @@ use super::detail::{button, fact, link, section, Kind};
 use super::theme::{self, pal};
 use super::view::{caps_label, nice_date, two_tone, Badge, Cell, Cols, CELL_NAME, CELL_W, FOLDER};
 use super::{Filter, LauncherApp, Selected};
-use crate::catalog::{ExtraDef, Origin, WayAction, EXTRAS, MOBILE_ANDROID, MOBILE_IOS};
+use crate::catalog::{ExtraDef, Origin, Way, WayAction, EXTRAS, MOBILE_ANDROID, MOBILE_IOS};
 use crate::github::Release;
 use crate::iureti::Local;
 use crate::system::SystemInfo;
 use eframe::egui::{self, vec2, Color32, CornerRadius, Painter, Rect, RichText, Stroke, Ui};
 use std::time::{Duration, Instant};
+
+/// Qué es el lanzador en su versión de Microsoft Store («panel»), que no instala nada.
+const PANEL_ABOUT: &str =
+    "Panel de las apps de escritorio de Iurefficient: ve cuáles tienes, ábrelas, \
+conecta tu cuenta de Iurefficient una vez para todas y ve a la ficha de cada app en Microsoft \
+Store para instalarla; la Store las mantiene al día.";
 
 /// De dónde viene, para su ficha.
 fn origin_text(o: Origin) -> String {
@@ -57,6 +63,12 @@ impl LauncherApp {
 
     fn extra_release(&self, k: usize) -> Option<&Release> {
         self.extras[k].as_ref().and_then(|r| r.as_ref().ok())
+    }
+
+    /// ¿Se ofrece esta forma? En la versión «panel» (Microsoft Store) solo las páginas, no las
+    /// descargas ni los comandos de instalación.
+    fn way_allowed(&self, way: &Way) -> bool {
+        !self.panel || matches!(way.action, WayAction::Url(_))
     }
 
     /// La sonda iureTI de este equipo, si `k` es iureTI y está aquí.
@@ -227,6 +239,9 @@ impl LauncherApp {
     fn ways_menu(&mut self, ui: &mut Ui, k: usize, _sys: &SystemInfo) {
         let e: &'static ExtraDef = &EXTRAS[k];
         for (w, way) in e.ways.iter().enumerate() {
+            if !self.way_allowed(way) {
+                continue;
+            }
             let label = if self.just_copied(k, w) {
                 "Copiado ✓"
             } else {
@@ -295,19 +310,25 @@ impl LauncherApp {
 
         self.extra_actions(ui, k, sys);
 
-        section(
-            ui,
-            if e.has_releases() {
-                "Formas de instalarla"
-            } else {
-                "Dónde está"
-            },
-        );
+        let any_way = e.ways.iter().any(|w| self.way_allowed(w));
+        if any_way {
+            section(
+                ui,
+                if e.has_releases() {
+                    "Formas de instalarla"
+                } else {
+                    "Dónde está"
+                },
+            );
+        }
         egui::Grid::new(("ways", k))
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
                 for (w, way) in e.ways.iter().enumerate() {
+                    if !self.way_allowed(way) {
+                        continue;
+                    }
                     let verb = match way.action {
                         _ if self.just_copied(k, w) => "Copiado ✓",
                         WayAction::Asset(_) => "Descargar",
@@ -377,7 +398,12 @@ impl LauncherApp {
         });
 
         section(ui, "Acerca de");
-        ui.label(RichText::new(e.description).size(15.0).color(pal().text));
+        let about = if is_self(e) && self.panel {
+            PANEL_ABOUT
+        } else {
+            e.description
+        };
+        ui.label(RichText::new(about).size(15.0).color(pal().text));
         if let Some(r) = self.extra_release(k) {
             let notes = r.body.as_deref().unwrap_or("").trim().to_string();
             let version = r.version().to_string();
@@ -431,7 +457,11 @@ impl LauncherApp {
                     super::open_link(&l.url);
                 }
             }
-            match e.primary_way(sys) {
+            let primary = e
+                .primary_way(sys)
+                .filter(|w| self.way_allowed(w))
+                .or_else(|| e.ways.iter().find(|w| self.way_allowed(w)));
+            match primary {
                 // Ya está en este equipo: no hace falta ofrecer instalarla.
                 Some(_) if local.is_some() => {}
                 Some(p) => {
@@ -451,6 +481,8 @@ impl LauncherApp {
                         self.run_way(ui.ctx(), k, w);
                     }
                 }
+                // En la versión «panel» la del propio lanzador no tiene nada que ofrecer.
+                None if self.panel => {}
                 None => {
                     ui.label(
                         RichText::new(format!("No corre en {}.", sys.platform_label()))
@@ -459,7 +491,8 @@ impl LauncherApp {
                 }
             }
             ui.add_space(10.0);
-            if e.has_releases() {
+            // Las páginas de versiones traen los instaladores: no en la versión «panel».
+            if e.has_releases() && !self.panel {
                 let notes = self
                     .extra_release(k)
                     .map(|r| r.html_url.clone())

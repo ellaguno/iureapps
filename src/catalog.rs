@@ -309,7 +309,7 @@ pub static EXTRAS: &[ExtraDef] = &[
         repo: "ellaguno/iureapps",
         description: "Este lanzador: instala, actualiza y abre las apps de escritorio de Iurefficient.",
         tagline: "Lanzador de la suite",
-        hint: "Compártelo para instalar todas las apps",
+        hint: "Todas las apps de la suite en un lugar",
         accent: [6, 80, 236],
         platforms: "Linux · Windows · macOS",
         kind: "Esta app",

@@ -23,6 +23,10 @@ Uso:
 
 Token para repos privados: variable IUREAPPS_GITHUB_TOKEN (o GITHUB_TOKEN).";
 
+/// La versión de Microsoft Store no instala ni desinstala (ver `selfupdate::panel_mode`).
+const PANEL: &str = "La versión de Microsoft Store no instala ni desinstala apps: instálalas \
+desde su ficha en la Store o con la versión de iureApps de github.com/ellaguno/iureapps.";
+
 pub fn run(args: &[String]) -> i32 {
     let cmd = args.first().map(String::as_str).unwrap_or("");
     let result = match cmd {
@@ -174,6 +178,9 @@ fn list() -> Result<(), String> {
 }
 
 fn install(args: &[String], update: bool) -> Result<(), String> {
+    if crate::selfupdate::panel_mode() {
+        return Err(PANEL.into());
+    }
     let sys = SystemInfo::detect();
     let mut state = State::load();
     let token = github::token(state.github_token.as_deref());
@@ -279,6 +286,9 @@ fn open(args: &[String]) -> Result<(), String> {
 }
 
 fn uninstall(args: &[String]) -> Result<(), String> {
+    if crate::selfupdate::panel_mode() {
+        return Err(PANEL.into());
+    }
     let app = app_arg(args)?;
     let sys = SystemInfo::detect();
     let mut state = State::load();

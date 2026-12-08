@@ -67,6 +67,8 @@ pub(super) enum Action {
     Update,
     /// Abrir su ficha en Microsoft Store.
     Store,
+    /// Abrir su página (versión «panel», para una app que no está en la Store).
+    Info,
 }
 
 /// Círculo de color con un glifo dibujado (no depende de que la fuente lo tenga) y un aro
@@ -667,12 +669,16 @@ impl LauncherApp {
     fn search_and_update(&mut self, ui: &mut Ui, max_w: f32) {
         let size = vec2(ui.available_width(), 32.0);
         ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+            // En la versión «panel» no se instala ni actualiza nada desde aquí.
             let pending: Vec<usize> = (0..APPS.len())
                 .filter(|&i| {
-                    self.status(i) == Status::UpdateAvailable && self.rows[i].busy.is_none()
+                    !self.panel
+                        && self.status(i) == Status::UpdateAvailable
+                        && self.rows[i].busy.is_none()
                 })
                 .collect();
             let missing: Vec<usize> = match &self.sys {
+                Some(_) if self.panel => Vec::new(),
                 Some(sys) => (0..APPS.len())
                     .filter(|&i| {
                         self.status(i) == Status::NotInstalled
@@ -987,6 +993,15 @@ impl LauncherApp {
         if self.rows[i].busy.is_some() {
             return None;
         }
+        // Versión «panel» (Microsoft Store): abrir lo instalado o ir a su ficha, nada más.
+        if self.panel {
+            return match APPS[i].store_for(sys) {
+                _ if self.rows[i].installed.is_some() => Some(("Abrir", Action::Open)),
+                Some(_) if self.rows[i].detected => Some(("Instalar", Action::Store)),
+                Some(_) => None,
+                None => Some(("Más información", Action::Info)),
+            };
+        }
         let has_release = matches!(self.rows[i].release, Some(Ok(_))) && APPS[i].supports(sys);
         let installed = self.rows[i].installed.is_some();
         if self.store_offer(i, sys).is_some() {
@@ -1008,6 +1023,7 @@ impl LauncherApp {
             Action::Open => self.launch(i),
             Action::Install | Action::Update => self.start_install(i),
             Action::Store => self.open_store(i),
+            Action::Info => super::open_link(format!("https://github.com/{}", APPS[i].repo)),
         }
     }
 
@@ -1351,6 +1367,10 @@ impl LauncherApp {
     }
 
     fn tile_actions(&mut self, ui: &mut Ui, i: usize, sys: &SystemInfo, width: f32) {
+        if self.panel {
+            self.panel_actions(ui, i, sys, width);
+            return;
+        }
         let app: &'static AppDef = &APPS[i];
         if let Some(text) = self.rows[i].busy.clone() {
             let p = self.rows[i].progress.unwrap_or(0.0);
@@ -1460,6 +1480,38 @@ impl LauncherApp {
                     }
                 }
             });
+        });
+    }
+
+    /// Acciones de la versión «panel»: la principal (abrir, ir a la Store o a su página) y un
+    /// menú con lo que no instala nada.
+    fn panel_actions(&mut self, ui: &mut Ui, i: usize, sys: &SystemInfo, width: f32) {
+        let app: &'static AppDef = &APPS[i];
+        let size = vec2(width - 44.0, 36.0);
+        match self.primary_action(i, sys) {
+            Some((label, action)) => {
+                if flat_button(ui, label, Some(pal().text), size).clicked() {
+                    self.run_action(i, action);
+                }
+            }
+            None => {
+                ui.add_enabled_ui(false, |ui| flat_button(ui, "No disponible", None, size));
+            }
+        }
+        ui.add_space(8.0);
+        let menu = egui::Button::new(RichText::new("···").size(15.0).color(pal().text))
+            .min_size(vec2(36.0, 36.0));
+        egui::containers::menu::MenuButton::from_button(menu).ui(ui, |ui| {
+            ui.set_min_width(200.0);
+            if ui.button("Ver detalles").clicked() {
+                self.selected = Some(Selected::App(i));
+            }
+            if app.store_for(sys).is_some() && ui.button("Ver en Microsoft Store").clicked() {
+                self.open_store(i);
+            }
+            if ui.button("Página del proyecto").clicked() {
+                super::open_link(format!("https://github.com/{}", app.repo));
+            }
         });
     }
 
