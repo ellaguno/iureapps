@@ -263,3 +263,7 @@ Si sigue el esquema de nombres de los instaladores Tauri de la suite
 - Modelos de Whisper: ver los instalados y descargar el adecuado según RAM/VRAM.
 - Canal beta (prereleases) por app y «volver a la versión anterior».
 - Icono en la bandeja con aviso de actualizaciones.
+
+## Apoya este proyecto
+
+☕ Si este proyecto te sirve, puedes apoyarlo: [cómprame un café](https://buymeacoffee.com/ellaguno).
