@@ -7,5 +7,5 @@ Exec=iureapps
 Icon=iureapps
 Terminal=false
 Categories=Utility;
-Keywords=iurefficient;iureditor;iuretranscribe;iureocr;iuredav;instalar;actualizar;
+Keywords=iurefficient;iureditor;iuretranscribe;iureocr;iuredav;iurefiles;instalar;actualizar;
 StartupWMClass=iureapps

@@ -22,6 +22,7 @@ const LINKS: &[(&str, &str)] = &[
     ("iurevoz", "Dictado y voz"),
     ("iureocr", "Texto de escaneados"),
     ("iuredav", "Adjuntos como enlace"),
+    ("iurefiles", "Archivos de este equipo"),
     ("iureproject", "Planes en «Hoy»"),
 ];
 /// Segundos que se queda cada captura.
@@ -272,7 +273,7 @@ impl LauncherApp {
         header(ui, n, "Cómo se conectan", "Todo pasa por iureDesk");
         let w = ui.available_width();
         let narrow = w < 560.0;
-        let h = if narrow { 400.0 } else { 470.0 };
+        let h = if narrow { 440.0 } else { 510.0 };
         let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         let painter = ui.painter_at(rect);
         painter.rect(
@@ -291,6 +292,11 @@ impl LauncherApp {
         let hub_i = app_index(HUB);
         let hub_accent = hub_i.map_or(pal().info, |i| theme::accent(APPS[i].accent));
 
+        let big = if narrow { 64.0 } else { 80.0 };
+        let hub_name = painter.layout_job(two_tone(super::app_name(HUB), 17.0, hub_accent));
+        // Hasta dónde llega el centro hacia abajo, con su nombre.
+        let hub_bottom = big * 0.95 + 6.0 + hub_name.size().y + 4.0;
+
         let mut open = None;
         let count = LINKS.len();
         for (j, (id, what)) in LINKS.iter().enumerate() {
@@ -300,8 +306,18 @@ impl LauncherApp {
             let accent = i.map_or(pal().info, |i| theme::accent(APPS[i].accent));
             // Línea al centro, de su color, y un punto a medio camino.
             let line = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 110);
-            painter.line_segment([center, pos], Stroke::new(1.6, line));
-            painter.circle_filled(center + (pos - center) * 0.55, 3.0, accent);
+            // La del nodo de abajo (con un número par de nodos) sale de debajo del nombre del
+            // centro, para no cruzarlo.
+            let below = pos.y > center.y && (pos.x - center.x).abs() < 1.0;
+            let (from, dot) = if below {
+                let edge = pos.y - node * 0.72;
+                let from = center.y + hub_bottom;
+                (pos2(center.x, from), pos2(center.x, (from + edge) / 2.0))
+            } else {
+                (center, center + (pos - center) * 0.55)
+            };
+            painter.line_segment([from, pos], Stroke::new(1.6, line));
+            painter.circle_filled(dot, 3.0, accent);
 
             let icon = Rect::from_center_size(pos, vec2(node, node));
             painter.circle_filled(pos, node * 0.72, pal().surface);
@@ -369,16 +385,17 @@ impl LauncherApp {
         }
 
         // El centro: halo, icono grande y nombre.
-        let big = if narrow { 64.0 } else { 80.0 };
         let halo =
             Color32::from_rgba_unmultiplied(hub_accent.r(), hub_accent.g(), hub_accent.b(), 34);
         painter.circle_filled(center, big * 0.95, halo);
         painter.circle_stroke(center, big * 0.95, Stroke::new(1.5, hub_accent));
         let icon = Rect::from_center_size(center, vec2(big, big));
         self.icons.paint(&painter, icon, HUB, hub_accent);
-        let name = painter.layout_job(two_tone(super::app_name(HUB), 17.0, hub_accent));
-        let name_pos = pos2(center.x - name.size().x / 2.0, center.y + big * 0.95 + 6.0);
-        painter.galley(name_pos, name, pal().text);
+        let name_pos = pos2(
+            center.x - hub_name.size().x / 2.0,
+            center.y + big * 0.95 + 6.0,
+        );
+        painter.galley(name_pos, hub_name, pal().text);
         if let Some(i) = hub_i {
             let hit = Rect::from_center_size(center, vec2(big * 1.9, big * 1.9));
             if ui
@@ -412,6 +429,23 @@ impl LauncherApp {
                     self.selected = Some(Selected::App(i));
                 }
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cada app del catálogo, salvo la del centro, tiene su nodo en el esquema (y ninguno sobra).
+    #[test]
+    fn links_cover_the_catalog() {
+        for app in APPS.iter().filter(|a| a.id != HUB) {
+            let n = LINKS.iter().filter(|(id, _)| *id == app.id).count();
+            assert_eq!(n, 1, "{}", app.id);
+        }
+        for (id, _) in LINKS {
+            assert!(*id == "iurefficient" || app_index(id).is_some(), "{id}");
         }
     }
 }
