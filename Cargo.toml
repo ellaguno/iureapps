@@ -45,7 +45,7 @@ depends = "$auto, libxkbcommon-x11-0, libgl1, libegl1"
 recommends = "policykit-1 | pkexec, gnome-keyring | kwalletmanager"
 extended-description = """\
 Instala, actualiza y abre iureditor, IureTranscribe, IureOCR, IureDav, IureVoz, \
-IureDesk e IureProject desde sus releases de GitHub, escogiendo la versión adecuada para el \
+IureDesk, IureProject e IureFiles desde sus releases de GitHub, escogiendo la versión adecuada para el \
 equipo (CPU, CUDA o Vulkan), y configura una sola vez la cuenta de Iurefficient \
 que comparten todas."""
 assets = [

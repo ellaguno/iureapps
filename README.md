@@ -2,7 +2,8 @@
 
 Lanzador e instalador ligero, en Rust, de las apps de escritorio de
 [Iurefficient](https://iurefficient.com): **iureditor, IureTranscribe, IureOCR, IureDav,
-IureVoz, IureDesk e IureProject**. Un solo ejecutable (~7 MB) para Linux, Windows y macOS.
+IureVoz, IureDesk, IureProject e IureFiles**. Un solo ejecutable (~7 MB) para Linux, Windows y
+macOS.
 
 La ventana muestra las apps en **mosaico** (o en tabla), como el cajón de apps de GNOME:
 icono, nombre y un distintivo de estado en la esquina del icono (✓ instalada, ↑ actualización,
@@ -51,8 +52,8 @@ Qué hace:
   «Clara» u «Oscura».
 - **Una sola ventana**: si ya está abierto, volver a abrirlo trae al frente la ventana existente.
 - **Verifica la firma minisign** (`.sig`) de cada instalador con la clave pública del
-  actualizador de cada app antes de instalarlo; las apps que no firman (IureDesk) se
-  comprueban contra el `SHA256SUMS` de su release.
+  actualizador de cada app antes de instalarlo; las apps que no firman (IureVoz, IureProject,
+  IureFiles) se comprueban contra el `SHA256SUMS` de su release.
 
 ## Cómo instala en cada sistema
 
@@ -85,8 +86,10 @@ iureapps actualizar-lanzador # instala la última versión de iureapps
 
 IureDesk publica sus instaladores (firmados con minisign) en su propio repo,
 `ellaguno/iuredesk`; IureProject, en el repo de descargas público
-`ellaguno/iureproject-releases`. Para repos privados, configura un token de GitHub de
-sólo lectura en *Ajustes* o con la variable `IUREAPPS_GITHUB_TOKEN`. El token también sube
+`ellaguno/iureproject-releases`. IureFiles (`ellaguno/iurefiles`) todavía no publica
+releases: aparece como «Sin versión publicada» hasta que saque la primera.
+
+Para repos privados, configura un token de GitHub de sólo lectura en *Ajustes* o con la variable `IUREAPPS_GITHUB_TOKEN`. El token también sube
 el límite de la API de 60 a 5000 consultas por hora.
 
 ## Firma de las releases
@@ -122,6 +125,7 @@ al abrir la ficha, una vez por sesión o al pulsar *Comprobar*, y se guardan en
 | IureVoz | `ellaguno/iurevoz` → `docs/screenshots/` |
 | IureDesk | `ellaguno/iuredesk` → `docs/screenshots/` |
 | IureProject | `ellaguno/iureproject-releases` → `docs/screenshots/` |
+| IureFiles | `ellaguno/iurefiles` → `docs/screenshots/` |
 
 Las novedades de cada versión (el texto de la release en GitHub) se muestran con su formato
 Markdown: títulos, listas, negrita, código, citas y enlaces.
@@ -248,7 +252,10 @@ Una entrada en `APPS` de `src/catalog.rs`: repo (el de descargas si el código e
 nombre de producto, sistemas, si tiene variantes de GPU y la clave pública del actualizador.
 Si sigue el esquema de nombres de los instaladores Tauri de la suite
 (`<Producto>_<ver>_<n>-<plataforma>[-cuda|-vulkan].<ext>`) o el de cargo-packager
-(`Packaging::Packager`, como IureDesk), no hace falta nada más.
+(`Packaging::Packager`, como IureDesk), no hace falta nada más en el catálogo.
+
+Además: su icono (PNG de 256 px) en `assets/icons/`, cargado en `Icons::load` de `src/gui/theme.rs`, y su nodo del esquema «Cómo se conectan» en `LINKS` de
+`src/gui/showcase.rs`.
 
 ## Siguientes fases
 

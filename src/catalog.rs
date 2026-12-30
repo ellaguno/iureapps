@@ -243,6 +243,27 @@ pub static APPS: &[AppDef] = &[
             version: StoreVersion::Suite,
         }),
     },
+    AppDef {
+        id: "iurefiles",
+        name: "iureFiles",
+        repo: "ellaguno/iurefiles",
+        description:
+            "Encuentra cualquier archivo de tus carpetas por nombre, tipo, fecha o contenido, sin moverlo ni modificarlo.",
+        tagline: "Buscador de archivos",
+        hint: "Por nombre y contenido; índice local y cifrado",
+        accent: [236, 72, 153],
+        experimental: false,
+        // Todavía sin releases (se ve como «Sin versión publicada»). Rust puro, como IureDesk:
+        // se espera su mismo esquema de nombres (`IureFiles_<ver>_<n>-linux-x64.AppImage`).
+        packaging: Packaging::Tauri,
+        oses: ALL,
+        gpu_variants: false,
+        linux_bins: &["iurefiles"],
+        // Sin clave de firma por ahora: se comprueba contra el `SHA256SUMS` de su release.
+        pubkey: None,
+        note: "Versión temprana, primero para Linux. Necesita un llavero (GNOME Keyring o KWallet) para cifrar su índice.",
+        store: None,
+    },
 ];
 
 /// Apps de Iurefficient para teléfono y tableta (mosaico de la cuenta). `None`: todavía no

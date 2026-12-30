@@ -233,7 +233,7 @@ const SHARP_DOWNSCALE: TextureOptions = TextureOptions {
 
 impl Icons {
     pub fn load(ctx: &egui::Context) -> Self {
-        let files: [(&'static str, &'static [u8]); 7] = [
+        let files: [(&'static str, &'static [u8]); 8] = [
             (
                 "iureditor",
                 include_bytes!("../../assets/icons/iureditor.png"),
@@ -247,6 +247,10 @@ impl Icons {
             (
                 "iuredesk",
                 include_bytes!("../../assets/icons/iuredesk.png"),
+            ),
+            (
+                "iurefiles",
+                include_bytes!("../../assets/icons/iurefiles.png"),
             ),
             ("iureapps", include_bytes!("../../assets/iureapps.png")),
             (
