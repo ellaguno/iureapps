@@ -86,8 +86,8 @@ iureapps actualizar-lanzador # instala la última versión de iureapps
 
 IureDesk publica sus instaladores (firmados con minisign) en su propio repo,
 `ellaguno/iuredesk`; IureProject, en el repo de descargas público
-`ellaguno/iureproject-releases`. IureFiles (`ellaguno/iurefiles`) todavía no publica
-releases: aparece como «Sin versión publicada» hasta que saque la primera.
+`ellaguno/iureproject-releases`. IureFiles (`ellaguno/iurefiles`) publica
+por ahora sólo para Linux x64; en otros sistemas aparece como no disponible.
 
 Para repos privados, configura un token de GitHub de sólo lectura en *Ajustes* o con la variable `IUREAPPS_GITHUB_TOKEN`. El token también sube
 el límite de la API de 60 a 5000 consultas por hora.
