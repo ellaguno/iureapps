@@ -253,15 +253,15 @@ pub static APPS: &[AppDef] = &[
         hint: "Por nombre y contenido; índice local y cifrado",
         accent: [236, 72, 153],
         experimental: false,
-        // Todavía sin releases (se ve como «Sin versión publicada»). Rust puro, como IureDesk:
-        // se espera su mismo esquema de nombres (`IureFiles_<ver>_<n>-linux-x64.AppImage`).
+        // Rust puro, como IureDesk, y con su esquema de nombres
+        // (`IureFiles_<ver>_3-linux-x64.AppImage`). Por ahora sólo publica para Linux x64.
         packaging: Packaging::Tauri,
         oses: ALL,
         gpu_variants: false,
         linux_bins: &["iurefiles"],
         // Sin clave de firma por ahora: se comprueba contra el `SHA256SUMS` de su release.
         pubkey: None,
-        note: "Versión temprana, primero para Linux. Necesita un llavero (GNOME Keyring o KWallet) para cifrar su índice.",
+        note: "Versión temprana, por ahora sólo para Linux x64. Necesita un llavero (GNOME Keyring o KWallet) para cifrar su índice.",
         store: None,
     },
 ];
