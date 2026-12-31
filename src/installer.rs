@@ -719,13 +719,55 @@ fn as_root(args: &[&str]) -> Result<(), String> {
     if which("pkexec").is_none() {
         return Err(format!(
             "hace falta permiso de administrador; ejecuta en una terminal:\n  sudo {}",
-            args.join(" ")
+            args.iter()
+                .map(|a| shell_quote(a))
+                .collect::<Vec<_>>()
+                .join(" ")
         ));
     }
     run("pkexec", args)
 }
 
+/// Argumento listo para pegarse en una terminal.
+fn shell_quote(arg: &str) -> String {
+    let safe = |c: char| c.is_alphanumeric() || "/._-+=:,@%".contains(c);
+    if !arg.is_empty() && arg.chars().all(safe) {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+/// El paquete que se va a instalar como administrador. Sin pkexec lo instala el usuario con el
+/// comando que muestra `as_root`: se aparta de la carpeta de descarga, que se borra al terminar.
+fn package_for_root(file: &Path) -> Result<PathBuf, String> {
+    if which("pkexec").is_some() {
+        return Ok(file.to_path_buf());
+    }
+    set_aside(file, &util::data_dir().join("por-instalar"))
+}
+
+/// Mueve `file` a `dir` y quita de ahí los paquetes anteriores de la misma app.
+fn set_aside(file: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let name = file.file_name().ok_or("ruta sin nombre de archivo")?;
+    // `IureFiles_0.2.0_3-linux-x64.deb`, `iureapps-0.1.23-1.x86_64.rpm`: la app va al principio.
+    let app = |n: &std::ffi::OsStr| {
+        let n = n.to_string_lossy().to_lowercase();
+        n.split(['_', '-']).next().unwrap_or_default().to_string()
+    };
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if app(&old.file_name()) == app(name) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let kept = dir.join(name);
+    std::fs::rename(file, &kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+    Ok(kept)
+}
+
 pub(crate) fn install_deb(file: &Path) -> Result<(), String> {
+    let file = package_for_root(file)?;
     let f = file.to_string_lossy();
     if which("apt-get").is_some() {
         as_root(&["apt-get", "install", "-y", "--allow-downgrades", &f])
@@ -735,6 +777,7 @@ pub(crate) fn install_deb(file: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn install_rpm(file: &Path) -> Result<(), String> {
+    let file = package_for_root(file)?;
     let f = file.to_string_lossy();
     if which("dnf").is_some() {
         as_root(&["dnf", "install", "-y", "--nogpgcheck", &f])
@@ -1040,6 +1083,32 @@ mod tests {
         );
         assert_eq!(icon_ext(b"GIF89a"), None);
         assert_eq!(icon_ext(b""), None);
+    }
+
+    #[test]
+    fn package_survives_for_the_sudo_command() {
+        let base = std::env::temp_dir().join(format!("iureapps-sudo-{}", std::process::id()));
+        let (down, keep) = (base.join("downloads"), base.join("por-instalar"));
+        std::fs::create_dir_all(&down).unwrap();
+        let put = |name: &str| {
+            std::fs::write(down.join(name), name).unwrap();
+            set_aside(&down.join(name), &keep).unwrap()
+        };
+        let old = put("IureFiles_0.1.0_3-linux-x64.deb");
+        let other = put("iureapps_0.1.23-1_amd64.deb");
+        let new = put("IureFiles_0.2.0_3-linux-x64.deb");
+        std::fs::remove_dir_all(&down).unwrap();
+        assert!(new.exists() && other.exists());
+        assert!(!old.exists(), "se queda el paquete de la versión anterior");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn commands_can_be_pasted() {
+        assert_eq!(shell_quote("--allow-downgrades"), "--allow-downgrades");
+        assert_eq!(shell_quote("/home/josé/a_1.deb"), "/home/josé/a_1.deb");
+        assert_eq!(shell_quote("/home/mi casa/a.deb"), "'/home/mi casa/a.deb'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 
     /// El `.tar.gz` de `cargo xtask dist` (carpeta `<app>-<ver>-x86_64-linux/` con los binarios).
