@@ -248,7 +248,7 @@ pub static APPS: &[AppDef] = &[
         name: "iureFiles",
         repo: "ellaguno/iurefiles",
         description:
-            "Encuentra los archivos de tus carpetas por nombre, tipo, fecha o contenido, y ordénalos: copia, mueve, renombra o envía a la papelera, siempre con deshacer.",
+            "Encuentra tus archivos por nombre, tipo, fecha o contenido, y ve qué hay dentro de casi todos: comprimidos, instaladores, planes, 3D y música. Ordénalos con deshacer y mira en un mapa qué ocupa tu espacio.",
         tagline: "Buscador de archivos",
         hint: "Por nombre y contenido; índice local y cifrado",
         accent: [236, 72, 153],
